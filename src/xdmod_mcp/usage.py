@@ -76,13 +76,17 @@ def site_usage(
     rows = public.aggregate(realm, statistic, group_by, start, end, ids)
 
     notes = []
+    resource_ids: list[str] = []
     if "resource" in ids:
         resource_ids = ids["resource"]
     elif group_by == "resource":
         by_name = {str(v["name"]): str(v["id"]) for v in public.dimension_values(realm, "resource")}
-        resource_ids = [by_name[row["resource"]] for row in rows if row.get("resource") in by_name]
-    else:
-        resource_ids = []
+        for row in rows:
+            if row.get("resource") in by_name:
+                resource_ids.append(by_name[row["resource"]])
+            else:
+                notes.append(f"resource '{row.get('resource')}' is not in XDMoD's resource list, so its freshness is not shown")
+    if not resource_ids:
         resources = Resources(site, public)
         for cluster in site.clusters:
             try:
@@ -90,6 +94,8 @@ def site_usage(
             except UnknownCluster:
                 notes.append(f"cluster '{cluster}' was not found in XDMoD, so its freshness is not shown")
     fresh = {rid: freshness(public, cache, rid, today) for rid in resource_ids}
+    if not any(day for day in fresh.values()):
+        notes.append("how recent the data is could not be determined")
 
     link = None
     if ids:

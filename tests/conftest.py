@@ -71,6 +71,7 @@ class UsageEnv:
 
     def __init__(self, tmp_path):
         self.seen: list[httpx.Request] = []
+        self.records: list[dict] | None = None
         self.site = Site(url="https://x", name="Test", clusters={"owens": "frearson", "pitzer": "mortorq"})
         self.cache = DiskCache(tmp_path, "usage")
         self.client = Client("https://x", "7.s", transport=httpx.MockTransport(self._serve))
@@ -85,6 +86,8 @@ class UsageEnv:
         if params.get("dataset_type") == "timeseries":
             records = [{"day": "2016-12-30", "dimension_column_0": "10"}]
             return httpx.Response(200, text=json.dumps({"success": True, "records": records}))
+        if self.records is not None:
+            return httpx.Response(200, text=json.dumps({"success": True, "records": self.records}))
         return httpx.Response(200, text=fixture("get_data_aggregate.json"))
 
     @property

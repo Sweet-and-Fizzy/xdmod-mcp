@@ -25,3 +25,15 @@ def test_match_lists_at_most_ten_candidates():
 def test_match_with_no_candidate():
     with pytest.raises(NoMatch):
         match([{"id": "1", "name": "Frearson"}], "zzz")
+
+
+def test_blank_text_is_rejected_not_guessed():
+    for text in ("", "   "):
+        with pytest.raises(ValueError, match="empty"):
+            match([{"id": "1", "name": "Frearson"}], text)
+        with pytest.raises(ValueError, match="empty"):
+            match([{"id": "1", "name": "A"}, {"id": "2", "name": "B"}], text)
+
+
+def test_surrounding_whitespace_is_ignored():
+    assert match([{"id": "1", "name": "Frearson"}], "  frearson ") == "1"

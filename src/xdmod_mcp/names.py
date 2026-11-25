@@ -22,6 +22,8 @@ def match(values: list[dict], text: str) -> str:
     """The id of the one value named `text` (ignoring case), else the one whose name
     contains it. Several matches are reported, never guessed between."""
     wanted = text.strip().lower()
+    if not wanted:
+        raise ValueError("the name to match is empty")
     named = [(str(v["name"]), str(v["id"])) for v in values]
     for found in (
         [p for p in named if p[0].lower() == wanted],
@@ -30,5 +32,5 @@ def match(values: list[dict], text: str) -> str:
         if len(found) == 1:
             return found[0][1]
         if found:
-            raise Ambiguous(text, [name for name, _ in found[:MAX_CANDIDATES]])
-    raise NoMatch(text)
+            raise Ambiguous(text.strip(), [name for name, _ in found[:MAX_CANDIDATES]])
+    raise NoMatch(text.strip())

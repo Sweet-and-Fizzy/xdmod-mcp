@@ -75,3 +75,29 @@ def test_future_end_is_rejected(usage_env):
 def test_start_after_end_is_rejected(usage_env):
     with pytest.raises(ValueError, match="after"):
         site_usage(*usage_env.site_args(start=date(2016, 12, 31), end=date(2016, 12, 1)))
+
+
+def test_empty_grouped_result_still_states_recency_from_site_clusters(usage_env):
+    usage_env.records = []
+    answer = site_usage(*usage_env.site_args())
+    assert answer.rows == [] and set(answer.fresh_through) == {"1", "2"}
+
+
+def test_unknown_resource_row_is_noted_and_recency_stated(usage_env):
+    usage_env.records = [{"resource": "ghost", "job_count": "5"}]
+    answer = site_usage(*usage_env.site_args())
+    assert "ghost" in answer.note
+    assert set(answer.fresh_through) == {"1", "2"}
+
+
+def test_undeterminable_recency_is_said(usage_env):
+    usage_env.records = [{"resource": "frearson", "job_count": "5"}]
+    usage_env.site.clusters.clear()
+    answer = site_usage(*usage_env.site_args(group_by="queue"))
+    assert answer.fresh_through == {} and "how recent" in answer.note
+
+
+def test_blank_filter_value_is_rejected(usage_env):
+    with pytest.raises(ValueError, match="empty"):
+        site_usage(*usage_env.site_args(filters={"resource": " "}))
+    assert usage_env.data_requests == []
