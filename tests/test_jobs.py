@@ -25,6 +25,13 @@ def test_window_without_a_submit_time_looks_back_the_default_days():
     assert job_window(None, None, None, date(2017, 1, 9), 7) == (date(2017, 1, 1), date(2017, 1, 9))
 
 
+def test_a_future_time_is_rejected():
+    with pytest.raises(ValueError, match="future"):
+        job_window(None, datetime(2017, 2, 1), 3600, date(2017, 1, 9), 7)
+    with pytest.raises(ValueError, match="future"):
+        job_window(datetime(2017, 2, 1), None, None, date(2017, 1, 9), 7)
+
+
 def test_a_start_after_the_end_is_rejected():
     with pytest.raises(ValueError, match="after"):
         job_window(datetime(2017, 1, 5), datetime(2017, 1, 5), -3600 * 72, date(2017, 1, 9), 7)
@@ -67,7 +74,34 @@ def test_unknown_id_format_is_not_found_with_the_reason(env):
 def test_a_capped_search_says_so(env, site):
     env.site = type(site)(url=site.url, name=site.name, clusters=site.clusters, max_raw_rows=2)
     a = find_job(*env.args(job_id="9999999"))
-    assert a.state == "not_found" and "2" in a.note
+    assert a.state == "not_found" and "stopped at 2 rows" in a.note
+
+
+def test_a_capped_search_that_is_not_loaded_yet_still_says_so(env, site):
+    env.site = type(site)(url=site.url, name=site.name, clusters=site.clusters, max_raw_rows=2)
+    a = find_job(*env.args(job_id="9999999", started_at=datetime(2017, 1, 3)))
+    assert a.state == "not_loaded_yet" and "stopped at 2 rows" in a.note
+
+
+def test_a_reused_job_id_returns_the_latest_ending_job_and_says_so(env, monkeypatch):
+    rows = [
+        {"Local Job Id": "77", "Exit State": "FAILED", "End Time (Timestamp)": "100"},
+        {"Local Job Id": "77", "Exit State": "COMPLETED", "End Time (Timestamp)": "200"},
+    ]
+    monkeypatch.setattr(env.client, "raw", lambda *a, **k: (rows, False))
+    a = find_job(*env.args(job_id="77"))
+    assert a.job["Exit State"] == "COMPLETED" and "2 jobs" in a.note and "end time" in a.note
+
+
+def test_missing_job_with_no_times_is_not_found_and_mentions_freshness(env):
+    a = find_job(*env.args(job_id="9999999", started_at=None, wallclock_seconds=None))
+    assert a.state == "not_found" and "2017-01-01" in a.note
+
+
+def test_missing_job_with_unknown_freshness_stays_not_loaded_yet_and_says_so(env, monkeypatch):
+    monkeypatch.setattr("xdmod_mcp.jobs.freshness", lambda *a, **k: None)
+    a = find_job(*env.args(job_id="9999999", started_at=None, wallclock_seconds=None))
+    assert a.state == "not_loaded_yet" and "unknown" in a.note
 
 
 def test_no_identity_is_refused_with_its_reason(env):

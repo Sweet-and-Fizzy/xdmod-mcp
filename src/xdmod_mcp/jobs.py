@@ -57,14 +57,15 @@ def job_window(
     submitted_at: datetime | None, started_at: datetime | None, wallclock_seconds: int | None,
     today: date, default_days: int,
 ) -> tuple[date, date]:
+    for label, moment in (("submit", submitted_at), ("start", started_at)):
+        if moment is not None and _utc(moment).date() > today:
+            raise ValueError(f"the job's {label} time {_utc(moment).date()} is in the future")
     if started_at is not None and wallclock_seconds is not None:
         end = (_utc(started_at) + timedelta(seconds=wallclock_seconds)).date()
     else:
         end = today
-    if submitted_at is not None:
-        start = _utc(submitted_at).date()
-    else:
-        start = end - timedelta(days=default_days)
+    end = min(end, today)
+    start = _utc(submitted_at).date() if submitted_at is not None else end - timedelta(days=default_days)
     if start > end:
         raise ValueError(f"the job's start {start} is after its end {end}")
     return start - timedelta(days=1), min(end + timedelta(days=1), today)
@@ -102,7 +103,11 @@ def find_job(
         notes.append(f"the search window ({start} to {end}) is a default because the job's times were not all given")
     rows, capped = client.raw("Jobs", start, end, user_filters(username, resource_id), FIELDS, site.max_raw_rows)
 
+    if capped:
+        notes.append(f"the search stopped at {site.max_raw_rows} rows, so the job may be beyond them")
+
     submit = _utc(submitted_at).timestamp() if submitted_at is not None else None
+    matches = []
     for row in rows:
         if normalize_job_id(str(row.get("Local Job Id", ""))) != wanted:
             continue
@@ -110,12 +115,22 @@ def find_job(
             row_submit = _seconds(row.get("Submit Time (Timestamp)"))
             if row_submit is None or abs(row_submit - submit) > SUBMIT_TOLERANCE_SECONDS:
                 continue
-        return JobAnswer("found", _selected(row), fresh, "; ".join(notes))
+        matches.append(row)
+    if matches:
+        chosen = max(matches, key=lambda r: _seconds(r.get(_END)) or 0)
+        if len(matches) > 1:
+            notes.append(f"{len(matches)} jobs with that ID were found in the window; showing the one with the latest end time")
+        return JobAnswer("found", _selected(chosen), fresh, "; ".join(notes))
 
-    if fresh is None or end > fresh:
+    if fresh is None:
+        notes.append("the last day with loaded data is unknown, so the job may not be loaded yet")
         return JobAnswer("not_loaded_yet", None, fresh, "; ".join(notes))
-    if capped:
-        notes.append(f"the search stopped at {site.max_raw_rows} rows, so the job may be beyond them")
+    if started_at is not None and wallclock_seconds is not None:
+        job_end = (_utc(started_at) + timedelta(seconds=wallclock_seconds)).date()
+        if job_end > fresh:
+            return JobAnswer("not_loaded_yet", None, fresh, "; ".join(notes))
+    else:
+        notes.append(f"jobs ending after {fresh} may not be loaded yet")
     return JobAnswer("not_found", None, fresh, "; ".join(notes))
 
 
