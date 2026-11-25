@@ -29,6 +29,7 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--insecure", action="store_true", help="do not verify the XDMoD TLS certificate (self-signed test sites)")
     check = commands.add_parser("check-token", help="read a token from standard input and test it against XDMoD")
     check.add_argument("--config", required=True, type=Path)
+    check.add_argument("--insecure", action="store_true", help="do not verify the XDMoD TLS certificate (self-signed test sites)")
     return parser
 
 
@@ -46,15 +47,17 @@ def _serve(config: Path, insecure: bool) -> int:
     return 0
 
 
-def _check_token(config: Path, stdin: str | None) -> int:
+def _check_token(config: Path, stdin: str | None, insecure: bool) -> int:
     site = load_site(config)
     token = (sys.stdin.read() if stdin is None else stdin).strip()
     if not token:
         print("no token was given on standard input")
         return 1
+    if insecure:
+        print("TLS certificate verification is off (--insecure)", file=sys.stderr)
     day = date.today() - timedelta(days=1)
     try:
-        Client(site.url, token).raw("Jobs", day, day, {}, ["Local Job Id"], 1)
+        Client(site.url, token, verify=not insecure).raw("Jobs", day, day, {}, ["Local Job Id"], 1)
     except XdmodError as e:
         print(str(e).replace(token, "[token]"))
         return 1
@@ -68,7 +71,7 @@ def main(argv: list[str] | None = None, stdin: str | None = None) -> int:
     try:
         if args.command == "serve":
             return _serve(args.config, args.insecure)
-        return _check_token(args.config, stdin)
+        return _check_token(args.config, stdin, args.insecure)
     except ConfigError as e:
         print(f"xdmod-mcp: {e}", file=sys.stderr if args.command == "serve" else sys.stdout)
         return 1
