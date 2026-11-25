@@ -7,8 +7,11 @@ from xdmod_mcp.config import Site
 
 
 class UnknownCluster(Exception):
-    def __init__(self, cluster: str):
-        super().__init__(f"unknown cluster '{cluster}'")
+    def __init__(self, cluster: str, ambiguous: bool = False):
+        if ambiguous:
+            super().__init__(f"cluster '{cluster}' matches more than one XDMoD resource")
+        else:
+            super().__init__(f"unknown cluster '{cluster}'")
         self.cluster = cluster
 
 
@@ -24,9 +27,15 @@ class Resources:
             raise UnknownCluster(cluster)
         if self._rows is None:
             self._rows = self._client.public.dimension_values("Jobs", "resource")
-        for row in self._rows:
-            if str(row["name"]).lower() == name.lower():
-                return str(row["id"])
+        names = [(str(row["name"]), str(row["id"])) for row in self._rows]
+        exact = [i for n, i in names if n == name]
+        if len(exact) == 1:
+            return exact[0]
+        loose = exact or [i for n, i in names if n.lower() == name.lower()]
+        if len(loose) == 1:
+            return loose[0]
+        if loose:
+            raise UnknownCluster(cluster, ambiguous=True)
         raise UnknownCluster(cluster)
 
 

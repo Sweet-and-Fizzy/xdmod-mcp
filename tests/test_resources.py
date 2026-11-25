@@ -32,3 +32,25 @@ def test_the_resource_dimension_is_fetched_once_per_instance(site):
     r = Resources(site, Client("https://x", None, transport=recorder(seen, fixture("get_dimension_resource.json"))))
     r.resource_id("owens"); r.resource_id("owens")
     assert len(seen) == 1 and seen[0].url.params["public_user"] == "true"
+
+
+def _client_with(names):
+    import json
+
+    from helpers import body
+    from xdmod_mcp.client import Client
+
+    rows = [{"id": str(i), "name": n} for i, n in enumerate(names, 1)]
+    return Client("https://x", None, transport=body(json.dumps({"totalCount": len(rows), "data": rows})))
+
+
+def test_an_exact_name_wins_over_a_case_variant(site):
+    site = replace(site, clusters={"owens": "owens"})
+    assert Resources(site, _client_with(["Owens", "owens"])).resource_id("owens") == "2"
+    assert Resources(site, _client_with(["owens", "Owens"])).resource_id("owens") == "1"
+
+
+def test_several_case_variants_and_no_exact_match_is_ambiguous(site):
+    site = replace(site, clusters={"owens": "owens"})
+    with pytest.raises(UnknownCluster, match="owens.*more than one"):
+        Resources(site, _client_with(["Owens", "OWENS"])).resource_id("owens")

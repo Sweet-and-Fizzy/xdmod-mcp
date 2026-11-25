@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import pwd
+import stat
 from pathlib import Path
 from typing import Protocol
 
@@ -60,24 +61,40 @@ def identity_for(site: Site, token: str | None) -> Identity:
     return UnixIdentity()
 
 
+_MAX_TOKEN_BYTES = 4096
+
+
 def read_token(path: Path | None) -> tuple[str | None, str]:
-    """Return (token, "") or (None, reason). The token never appears in a reason."""
+    """Return (token, "") or (None, reason). The token never appears in a reason.
+
+    The file is opened once and judged by its descriptor, so it cannot change between
+    the checks and the read. O_NONBLOCK keeps a FIFO from hanging the open, and the
+    read is bounded."""
     if path is None:
         return None, "no token file is configured"
     try:
-        mode = path.stat().st_mode
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     except FileNotFoundError:
         return None, f"the token file {path} does not exist"
     except OSError:
         return None, f"the token file {path} could not be read"
-    if mode & 0o007:
-        return None, f"the token file {path} is readable by others"
-    if mode & 0o070:
-        return None, f"the token file {path} is readable by group members"
     try:
-        token = path.read_text().strip()
-    except OSError:
-        return None, f"the token file {path} could not be read"
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None, f"the token file {path} is not a regular file"
+        if st.st_mode & 0o007:
+            return None, f"the token file {path} is readable by others"
+        if st.st_mode & 0o070:
+            return None, f"the token file {path} is readable by group members"
+        try:
+            raw = os.read(fd, _MAX_TOKEN_BYTES + 1)
+        except OSError:
+            return None, f"the token file {path} could not be read"
+    finally:
+        os.close(fd)
+    if len(raw) > _MAX_TOKEN_BYTES:
+        return None, f"the token file {path} is too large to be a token"
+    token = raw.decode("utf-8", errors="replace").strip()
     if not token:
         return None, f"the token file {path} is empty"
     return token, ""

@@ -57,3 +57,29 @@ def test_an_unreadable_token_file_has_its_own_reason_and_never_leaks_the_token(t
     if os.getuid() == 0:
         return  # root can read anything
     assert token is None and "7.s" not in reason and "could not be read" in reason
+
+
+def test_a_fifo_at_the_token_path_returns_promptly_with_a_reason(tmp_path):
+    p = tmp_path / "token"; os.mkfifo(p, 0o600)
+    token, reason = read_token(p)
+    assert token is None and "not a regular file" in reason
+
+
+def test_a_directory_at_the_token_path_is_not_a_token(tmp_path):
+    p = tmp_path / "token"; p.mkdir(); p.chmod(0o700)
+    token, reason = read_token(p)
+    assert token is None and "not a regular file" in reason
+
+
+def test_a_symlink_is_judged_by_its_target(tmp_path):
+    target = tmp_path / "real"; target.write_text("7.s\n"); target.chmod(0o600)
+    link = tmp_path / "link"; link.symlink_to(target)
+    assert read_token(link) == ("7.s", "")
+    target.chmod(0o644)
+    assert "readable by others" in read_token(link)[1]
+
+
+def test_an_oversized_token_file_is_refused_without_reading_it_whole(tmp_path):
+    p = tmp_path / "token"; p.write_text("7." + "a" * 100_000); p.chmod(0o600)
+    token, reason = read_token(p)
+    assert token is None and "too large" in reason and "aaaa" not in reason
