@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xdmod-mcp"
+dynamic = ["version"]
+description = "MCP server giving AI assistants tools for a site's Open XDMoD instance"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+xdmod-mcp = "xdmod_mcp.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "xdmod_mcp.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
