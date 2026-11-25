@@ -1,0 +1,59 @@
+import os
+import pwd
+from dataclasses import replace
+
+from xdmod_mcp.identity import FixedIdentity, NoIdentity, UnixIdentity, identity_for, read_token
+
+
+def test_unix_identity_only_when_the_site_trusts_it_and_a_token_exists(site):
+    assert isinstance(identity_for(replace(site, trusted_unix_user=True), "7.s"), UnixIdentity)
+    assert identity_for(replace(site, trusted_unix_user=False), "7.s").username() is None
+    assert "no XDMoD token" in identity_for(replace(site, trusted_unix_user=True), None).reason()
+
+
+def test_an_untrusting_site_says_per_user_answers_are_off(site):
+    assert "not enabled per-user answers" in identity_for(replace(site, trusted_unix_user=False), "7.s").reason()
+
+
+def test_unix_identity_is_the_process_user():
+    assert UnixIdentity().username() == pwd.getpwuid(os.getuid()).pw_name
+
+
+def test_fixed_and_no_identity():
+    assert FixedIdentity("jsmith").username() == "jsmith"
+    assert NoIdentity("because").username() is None and NoIdentity("because").reason() == "because"
+
+
+def test_a_token_file_readable_by_others_is_not_used(tmp_path):
+    p = tmp_path / "token"; p.write_text("7.s\n"); p.chmod(0o644)
+    token, reason = read_token(p)
+    assert token is None and "readable by others" in reason
+
+
+def test_a_token_file_readable_by_group_is_not_used(tmp_path):
+    p = tmp_path / "token"; p.write_text("7.s\n"); p.chmod(0o640)
+    token, reason = read_token(p)
+    assert token is None and "7.s" not in reason and "group" in reason
+
+
+def test_a_private_token_file_is_read_and_stripped(tmp_path):
+    p = tmp_path / "token"; p.write_text("7.s\n"); p.chmod(0o600)
+    assert read_token(p) == ("7.s", "")
+
+
+def test_unset_missing_and_empty_token_files_each_have_a_reason(tmp_path):
+    empty = tmp_path / "empty"; empty.write_text(" \n"); empty.chmod(0o600)
+    reasons = [read_token(None)[1], read_token(tmp_path / "nope")[1], read_token(empty)[1]]
+    assert all(reasons) and len(set(reasons)) == 3
+    assert read_token(None)[0] is None and read_token(tmp_path / "nope")[0] is None and read_token(empty)[0] is None
+
+
+def test_an_unreadable_token_file_has_its_own_reason_and_never_leaks_the_token(tmp_path):
+    p = tmp_path / "token"; p.write_text("7.s\n"); p.chmod(0)
+    try:
+        token, reason = read_token(p)
+    finally:
+        p.chmod(0o600)
+    if os.getuid() == 0:
+        return  # root can read anything
+    assert token is None and "7.s" not in reason and "could not be read" in reason
