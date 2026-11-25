@@ -92,7 +92,7 @@ def freshness(client: Client, cache: DiskCache, resource_id: str, today: date) -
         return date.fromisoformat(cached["day"]) if cached["day"] else None
     rows = client.public.aggregate(
         "Jobs", "job_count", "resource", today - FRESHNESS_WINDOW, today,
-        {"resource": [resource_id]}, timeseries=True,
+        {"resource": [resource_id]}, timeseries=True, aggregation_unit="Day",
     )
     days = [r["day"] for r in rows if _has_jobs(r)]
     last = max(days) if days else None

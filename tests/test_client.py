@@ -135,3 +135,12 @@ def test_an_error_line_before_the_header_keeps_xdmods_message():
     text = '{"success":false,"message":"Invalid field: Bogus"}\n'
     with pytest.raises(XdmodError, match="Invalid field: Bogus"):
         Client("https://x", "7.s", transport=body(text)).raw("Jobs", D, D, {}, None, 10)
+
+
+def test_aggregate_sends_the_aggregation_unit_and_defaults_to_auto():
+    seen = []
+    c = Client("https://x", None, transport=recorder(seen, fixture("get_data_aggregate.json")))
+    c.aggregate("Jobs", "job_count", "resource", D, D, {})
+    c.aggregate("Jobs", "job_count", "resource", D, D, {}, aggregation_unit="Day")
+    assert seen[0].url.params["aggregation_unit"] == "Auto"
+    assert seen[1].url.params["aggregation_unit"] == "Day"

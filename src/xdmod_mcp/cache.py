@@ -29,11 +29,13 @@ class DiskCache:
         return self._dir / (hashlib.sha256(key.encode()).hexdigest() + ".json")
 
     def _ensure_dir(self) -> None:
-        # Create each missing level with 0700, then chmod, so the umask cannot loosen it.
+        # Create each missing level with 0700 (another process may create it first),
+        # then chmod the namespace directory so neither the umask nor an older
+        # directory can leave it looser.
         missing = [p for p in (self._dir, *self._dir.parents) if not p.exists()]
         for path in reversed(missing):
-            path.mkdir(mode=0o700)
-            os.chmod(path, 0o700)
+            path.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(self._dir, 0o700)
 
     def get(self, key: str, max_age: timedelta) -> Any | None:
         try:

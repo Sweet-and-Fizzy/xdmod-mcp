@@ -86,3 +86,22 @@ def test_freshness_is_none_without_jobs(tmp_path):
     zeros = Client("https://x", None, transport=httpx.MockTransport(
         lambda r: httpx.Response(200, json={"success": True, "records": [{"day": "2017-01-01", "dimension_column_0": "0"}]})))
     assert freshness(zeros, DiskCache(tmp_path, "m"), "1", date(2017, 1, 5)) is None
+
+
+def test_freshness_asks_for_daily_rows(tmp_path):
+    seen = []
+    freshness(recording_client(seen, "get_data_timeseries_resource.json"), DiskCache(tmp_path, "n"), "1", date(2017, 1, 5))
+    assert seen[0].url.params["aggregation_unit"] == "Day"
+
+
+def test_descriptions_for_ids_xdmod_does_not_report_are_dropped(tmp_path, monkeypatch):
+    from xdmod_mcp import catalog
+
+    real = catalog._local()
+    real["Jobs"]["statistics"]["only_in_toml"] = {"label": "Only here", "description": "Not in XDMoD."}
+    monkeypatch.setattr(catalog, "_local", lambda: real)
+    from_xdmod = load_catalog(fixture_client("get_dw_descripter.json"), DiskCache(tmp_path, "n")).realms["Jobs"]
+    assert "only_in_toml" not in from_xdmod.statistics
+    assert "only_in_toml" not in from_xdmod.statistic_descriptions
+    built_in = load_catalog(fixture_client("get_dw_descripter.json", token=None), DiskCache(tmp_path, "m")).realms["Jobs"]
+    assert built_in.statistic_descriptions["only_in_toml"] == "Not in XDMoD."

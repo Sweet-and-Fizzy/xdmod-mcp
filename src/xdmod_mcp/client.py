@@ -128,12 +128,13 @@ class Client:
     def aggregate(
         self, realm: str, statistic: str, group_by: str, start: date, end: date,
         filters: dict[str, list[str]], timeseries: bool = False,
+        aggregation_unit: str = "Auto",
     ) -> list[dict]:
         params = {
             "operation": "get_data", "realm": realm, "group_by": group_by,
             "statistic": statistic, "start_date": start.isoformat(), "end_date": end.isoformat(),
             "dataset_type": "timeseries" if timeseries else "aggregate",
-            "format": "jsonstore", "aggregation_unit": "Auto",
+            "format": "jsonstore", "aggregation_unit": aggregation_unit,
         }
         params.update({f"{dim}_filter": ",".join(ids) for dim, ids in filters.items()})
         return self._json(_USER_INTERFACE, params).get("records", [])

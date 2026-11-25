@@ -71,3 +71,26 @@ def test_token_is_not_written_to_the_cache(tmp_path):
         if p.is_file():
             assert "secret-token" not in p.read_text()
     json.loads(next(p for p in tmp_path.rglob("*") if p.is_file()).read_text())
+
+
+def test_existing_loose_directory_is_tightened(tmp_path):
+    (tmp_path / "abc").mkdir(mode=0o755)
+    os.chmod(tmp_path / "abc", 0o755)
+    DiskCache(tmp_path, "abc").put("k", 1)
+    assert stat.S_IMODE((tmp_path / "abc").stat().st_mode) == 0o700
+
+
+def test_a_directory_created_by_another_process_in_between_is_fine(tmp_path, monkeypatch):
+    real_exists = type(tmp_path).exists
+
+    def racing_exists(self):
+        found = real_exists(self)
+        if self.name == "abc" and not found:
+            self.mkdir(mode=0o755)  # the other process wins the race right after our check
+        return found
+
+    monkeypatch.setattr(type(tmp_path), "exists", racing_exists)
+    c = DiskCache(tmp_path, "abc")
+    c.put("k", 1)
+    assert c.get("k", timedelta(hours=1)) == 1
+    assert stat.S_IMODE((tmp_path / "abc").stat().st_mode) == 0o700
