@@ -84,7 +84,7 @@ class Client:
         if code < 400:
             return
         message = self._message(response)
-        if self._token and code in (401, 403):
+        if self._token and code == 401:
             if "no token provided" in message.lower():
                 raise TokenNotReceived(_NOT_RECEIVED)
             raise TokenRejected(_REJECTED)
@@ -153,6 +153,10 @@ class Client:
             header: list | None = None
             rows: list[dict] = []
             for line in response.iter_lines():
+                if line.startswith("{"):
+                    # XDMoD sends the 200 before running the query, so a later
+                    # failure arrives as a JSON error body inside the stream.
+                    raise XdmodError(self._stream_error(line))
                 # Behind php-fpm the body also carries chunk-size lines; only arrays are data.
                 if not line.startswith("["):
                     continue
@@ -169,5 +173,15 @@ class Client:
             if header is None:
                 raise UnexpectedResponse("XDMoD returned no raw data header")
             return rows, False
+        except httpx.HTTPError as e:
+            raise XdmodError(f"could not reach XDMoD ({type(e).__name__})") from None
         finally:
             response.close()
+
+    def _stream_error(self, line: str) -> str:
+        try:
+            data = json.loads(line)
+        except ValueError:
+            data = None
+        message = data.get("message") if isinstance(data, dict) else None
+        return self._scrub(message) if isinstance(message, str) and message else "XDMoD reported an error while streaming raw data"

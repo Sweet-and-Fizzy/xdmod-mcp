@@ -98,3 +98,40 @@ def test_raw_without_a_token_is_refused_before_sending():
     with pytest.raises(XdmodError, match="needs an XDMoD token"):
         Client("https://x", None, transport=recorder(seen, "")).raw("Jobs", D, D, {}, None, 10)
     assert seen == []
+
+
+def test_403_with_a_token_is_not_a_token_problem():
+    msg = '{"message":"Your user account does not have permission to get raw data from the requested realm."}'
+    with pytest.raises(XdmodError, match="does not have permission") as e:
+        Client("https://x", "7.s", transport=status(403, msg)).raw("Jobs", D, D, {}, None, 10)
+    assert not isinstance(e.value, TokenRejected)
+
+
+def _failing_stream(code=200):
+    import httpx
+
+    def chunks():
+        yield b'["Local Job Id"]\n'
+        raise httpx.ReadTimeout("timed out 7.secret", request=httpx.Request("GET", "https://x"))
+
+    return httpx.MockTransport(lambda request: httpx.Response(code, content=chunks()))
+
+
+@pytest.mark.parametrize("code", [200, 500])
+def test_errors_while_reading_the_stream_are_wrapped(code):
+    with pytest.raises(XdmodError) as e:
+        Client("https://x", "7.secret", transport=_failing_stream(code)).raw("Jobs", D, D, {}, None, 10)
+    assert str(e.value) == "could not reach XDMoD (ReadTimeout)"
+
+
+def test_an_error_line_after_some_rows_is_raised_not_returned_as_partial_data():
+    text = '["A"]\n["1"]\n{"success":false,"message":"query failed 7.secret"}\n'
+    with pytest.raises(XdmodError, match="query failed") as e:
+        Client("https://x", "7.secret", transport=body(text)).raw("Jobs", D, D, {}, None, 10)
+    assert "secret" not in str(e.value)
+
+
+def test_an_error_line_before_the_header_keeps_xdmods_message():
+    text = '{"success":false,"message":"Invalid field: Bogus"}\n'
+    with pytest.raises(XdmodError, match="Invalid field: Bogus"):
+        Client("https://x", "7.s", transport=body(text)).raw("Jobs", D, D, {}, None, 10)
