@@ -1,0 +1,16 @@
+1af
+["Local Job Id","Resource","Timezone","System Username (Deidentified)","User","Organization","Quality of Service","Submit Time (Timestamp)","Start Time (Timestamp)","End Time (Timestamp)","Eligible Time (Timestamp)","Nodes","Cores","GPUs","Memory Used","Wall Time","Wait Time","Core Time","GPU Time","Exit Code","Exit State","Requested Cores","Requested memory","Requested Wall Time","Queue","Decanal Unit","Department","PI Group"]
+130
+["2309582","Frearson","UTC","3f9a1c07d2b84e65a0c1f7e93b6d2584ac10e7f9","Smith, Jane","Example University","normal","1483156800","1483157400","1483164600","1483156800","1","28","0","61000000","7200","600","201600","0","0:0","COMPLETED","28","120000000","14400","batch","Science","Chemistry","smith-group"]
+12e
+["2309600[3]","Frearson","UTC","3f9a1c07d2b84e65a0c1f7e93b6d2584ac10e7f9","Smith, Jane","Example University","normal","1483160400","1483162200","1483165800","1483160400","1","4","0","4200000","3600","1800","14400","0","0:0","COMPLETED","4","16000000","3600","debug","Science","Chemistry","smith-group"]
+133
+["2309611","Frearson","UTC","3f9a1c07d2b84e65a0c1f7e93b6d2584ac10e7f9","Smith, Jane","Example University","normal","1483164000","1483164300","1483250700","1483164000","1","48","0","98000000","86400","300","4147200","0","0:0","TIMEOUT","48","180000000","86400","parallel","Science","Chemistry","smith-group"]
+136
+["2309630","Frearson","UTC","3f9a1c07d2b84e65a0c1f7e93b6d2584ac10e7f9","Smith, Jane","Example University","normal","1483165800","1483167000","1483172400","1483165800","1","28","0","64000000","5400","1200","151200","0","0:125","OUT_OF_MEMORY","28","64000000","10800","batch","Science","Chemistry","smith-group"]
+121
+["2309655","Frearson","UTC","3f9a1c07d2b84e65a0c1f7e93b6d2584ac10e7f9","Smith, Jane","Example University","normal","1483171200","1483171260","1483171380","1483171200","1","1","0","150000","120","60","120","0","1:0","FAILED","1","4000000","3600","batch","Science","Chemistry","smith-group"]
+131
+["2309700","Frearson","UTC","3f9a1c07d2b84e65a0c1f7e93b6d2584ac10e7f9","Smith, Jane","Example University","normal","1483174800","1483175700","1483186500","1483174800","1","28","0","70000000","10800","900","302400","0","0:0","COMPLETED","28","120000000","14400","batch","Science","Chemistry","smith-group"]
+0
+
