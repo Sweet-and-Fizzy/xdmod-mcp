@@ -14,6 +14,7 @@ from xdmod_mcp import cli
 from xdmod_mcp.cache import DiskCache
 from xdmod_mcp.client import Client
 from xdmod_mcp.config import Site
+from xdmod_mcp.identity import FixedIdentity
 from xdmod_mcp.server import build_server
 
 PROBE = Path.home() / "Sites/xdmod/xdmod-planning/probes/xdmod11/client.py"
@@ -44,7 +45,7 @@ class Live:
         self._admin_token: str | None = None
         self.site = Site(
             url=self.url, name="CI XDMoD", trusted_unix_user=True,
-            clusters={"owens": "frearson"}, cache_dir=tmp_path / "cache",
+            clusters={"owens": "frearson", "robertson": "robertson"}, cache_dir=tmp_path / "cache",
         )
 
     def usr_token(self) -> str:
@@ -61,6 +62,25 @@ class Live:
         client = Client(self.url, self._admin(), verify=False)
         cache = DiskCache(self.site.cache_dir, "live")
         return build_server(self.site, client, identity, cache, lambda: date(2017, 1, 5))
+
+    def user_server(self, token: str, username: str):
+        """A server as production runs it: the client holds the user's own `usr` token."""
+        client = Client(self.url, token, verify=False)
+        cache = DiskCache(self.site.cache_dir, "live-user")
+        return build_server(self.site, client, FixedIdentity(username), cache, lambda: date(2017, 1, 5))
+
+    def usr_user(self) -> tuple[str, str, list[dict]]:
+        """The `usr` token, its own username (on 11.0.4 a usr token's Jobs username dimension is
+        exactly that one value), and its jobs on robertson in the CI window."""
+        token = self.usr_token()
+        names = self.probe.dimension_values(token, "Jobs", "username")
+        assert len(names) == 1, "a usr token should see only its own username"
+        username = str(names[0]["name"])
+        resource = next(str(v["id"]) for v in self.probe.dimension_values(token, "Jobs", "resource") if v["name"] == "robertson")
+        rows = self.probe.raw_jobs(token, "2016-12-01", CI_END, {"username": [username], "resource": [resource]})
+        if not rows:
+            pytest.fail("the usr account has no jobs on robertson in the CI data")
+        return token, username, rows
 
     def check_token(self, token: str) -> int:
         config = self.tmp_path / "site.toml"
