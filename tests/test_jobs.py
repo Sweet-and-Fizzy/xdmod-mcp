@@ -43,7 +43,10 @@ def test_finds_the_job_with_one_username_and_one_resource(env):
     assert answer.fresh_through == date(2017, 1, 1)
     assert env.seen[-1].url.params["filters[username]"] == "jsmith"
     assert env.seen[-1].url.params["filters[resource]"] == "1"
-    assert set(answer.job) <= set(env.seen[-1].url.params["fields"].split(","))
+    requested = env.seen[-1].url.params["fields"].split(",")
+    # XDMoD rejects the "(Timestamp)" label in `fields`, though it uses it in the output.
+    assert not any("(Timestamp)" in f for f in requested)
+    assert {f.removesuffix(" (Timestamp)") for f in answer.job} <= set(requested)
 
 
 def test_finds_an_array_task_by_either_spelling(env):

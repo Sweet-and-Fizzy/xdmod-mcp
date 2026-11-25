@@ -25,6 +25,8 @@ FIELDS = [
     "Cores", "Requested Cores", "Wall Time", "Requested Wall Time",
     "Memory Used", "Requested memory", "Wait Time",
 ]
+# XDMoD labels the three time columns "... (Timestamp)" in its output but rejects that label in `fields`.
+REQUEST_FIELDS = [f.removesuffix(" (Timestamp)") for f in FIELDS]
 SUBMIT_TOLERANCE_SECONDS = 120
 MAX_RECENT_DAYS = 60
 _END = "End Time (Timestamp)"
@@ -101,7 +103,7 @@ def find_job(
     notes = []
     if submitted_at is None or started_at is None or wallclock_seconds is None:
         notes.append(f"the search window ({start} to {end}) is a default because the job's times were not all given")
-    rows, capped = client.raw("Jobs", start, end, user_filters(username, resource_id), FIELDS, site.max_raw_rows)
+    rows, capped = client.raw("Jobs", start, end, user_filters(username, resource_id), REQUEST_FIELDS, site.max_raw_rows)
 
     if capped:
         notes.append(f"the search stopped at {site.max_raw_rows} rows, so the job may be beyond them")
@@ -148,7 +150,7 @@ def recent_jobs(
         notes.append(f"days must be from 1 to {MAX_RECENT_DAYS}; used {days}")
     fresh = freshness(client, cache, resource_id, today)
     rows, capped = client.raw(
-        "Jobs", today - timedelta(days=days), today, user_filters(username, resource_id), FIELDS, site.max_raw_rows,
+        "Jobs", today - timedelta(days=days), today, user_filters(username, resource_id), REQUEST_FIELDS, site.max_raw_rows,
     )
     if capped:
         notes.append(f"the search stopped at {site.max_raw_rows} rows, so older jobs may be missing")
