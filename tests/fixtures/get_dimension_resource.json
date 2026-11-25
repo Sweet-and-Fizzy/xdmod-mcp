@@ -1,0 +1,23 @@
+{
+ "totalCount": 3,
+ "data": [
+  {
+   "id": "1",
+   "name": "frearson",
+   "short_name": "frearson",
+   "checked": false
+  },
+  {
+   "id": "2",
+   "name": "mortorq",
+   "short_name": "mortorq",
+   "checked": false
+  },
+  {
+   "id": "3",
+   "name": "phillips",
+   "short_name": "phillips",
+   "checked": false
+  }
+ ]
+}

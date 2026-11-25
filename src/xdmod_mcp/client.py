@@ -1,0 +1,173 @@
+"""The one module that talks to XDMoD.
+
+Security rules kept here: the token goes only in the Authorization header,
+never in a URL, an error message or a log; a request with a token always
+sends public_user=false; errors are built from XDMoD's own `message` field
+with the token removed and never include request URLs.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+
+import httpx
+
+
+class XdmodError(Exception):
+    """A request to XDMoD failed."""
+
+
+class TokenRejected(XdmodError):
+    """XDMoD rejected the token (revoked or expired)."""
+
+
+class TokenNotReceived(XdmodError):
+    """XDMoD saw no token although one was sent."""
+
+
+class UnexpectedResponse(XdmodError):
+    """XDMoD returned something other than JSON where JSON was expected."""
+
+
+_REJECTED = "your XDMoD connection has expired or was revoked; reconnect"
+_NOT_RECEIVED = "a proxy in front of XDMoD removed the Authorization header; this is a site configuration problem"
+_METRIC_EXPLORER = "/controllers/metric_explorer.php"
+_USER_INTERFACE = "/controllers/user_interface.php"
+_RAW_DATA = "/rest/v1/warehouse/raw-data"
+
+
+class Client:
+    def __init__(
+        self,
+        base_url: str,
+        token: str | None,
+        transport: httpx.BaseTransport | None = None,
+        timeout: float = 120,
+        verify: bool = True,
+    ):
+        """`verify=False` turns TLS certificate checking off, for a site with a
+        self-signed certificate such as the local test container."""
+        self._base_url = base_url.rstrip("/")
+        self._token = token
+        self._transport = transport
+        self._timeout = timeout
+        self._verify = verify
+        self._http = httpx.Client(
+            base_url=self._base_url, transport=transport, timeout=timeout, verify=verify
+        )
+
+    @property
+    def public(self) -> Client:
+        return Client(self._base_url, None, self._transport, self._timeout, self._verify)
+
+    # -- requests -----------------------------------------------------------
+
+    def _request(self, path: str, params: dict) -> httpx.Request:
+        params = {**params, "public_user": "false" if self._token else "true"}
+        headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
+        return self._http.build_request("GET", path, params=params, headers=headers)
+
+    def _scrub(self, text: str) -> str:
+        return text.replace(self._token, "[token]") if self._token else text
+
+    def _message(self, response: httpx.Response) -> str:
+        try:
+            data = json.loads(response.text)
+        except ValueError:
+            return ""
+        message = data.get("message") if isinstance(data, dict) else None
+        return self._scrub(message) if isinstance(message, str) else ""
+
+    def _check(self, response: httpx.Response) -> None:
+        code = response.status_code
+        if code < 400:
+            return
+        message = self._message(response)
+        if self._token and code in (401, 403):
+            if "no token provided" in message.lower():
+                raise TokenNotReceived(_NOT_RECEIVED)
+            raise TokenRejected(_REJECTED)
+        raise XdmodError(f"XDMoD returned HTTP {code}" + (f": {message}" if message else ""))
+
+    def _send(self, path: str, params: dict, stream: bool = False) -> httpx.Response:
+        try:
+            return self._http.send(self._request(path, params), stream=stream)
+        except httpx.HTTPError as e:
+            raise XdmodError(f"could not reach XDMoD ({type(e).__name__})") from None
+
+    def _json(self, path: str, params: dict) -> dict:
+        response = self._send(path, params)
+        self._check(response)
+        try:
+            data = response.json()
+        except ValueError:
+            raise UnexpectedResponse("XDMoD returned something that is not JSON") from None
+        if not isinstance(data, dict):
+            raise UnexpectedResponse("XDMoD returned JSON in an unexpected shape")
+        if data.get("success") is False:
+            raise XdmodError(self._scrub(str(data.get("message") or "XDMoD reported a failure")))
+        return data
+
+    # -- operations ---------------------------------------------------------
+
+    def dimension_values(self, realm: str, dimension: str) -> list[dict]:
+        data = self._json(_METRIC_EXPLORER, {
+            "operation": "get_dimension", "dimension_id": dimension, "realm": realm,
+            "start": 0, "limit": 10000,
+        })
+        return data.get("data", [])
+
+    def descriptor(self) -> dict:
+        return self._json(_METRIC_EXPLORER, {"operation": "get_dw_descripter"})
+
+    def aggregate(
+        self, realm: str, statistic: str, group_by: str, start: date, end: date,
+        filters: dict[str, list[str]], timeseries: bool = False,
+    ) -> list[dict]:
+        params = {
+            "operation": "get_data", "realm": realm, "group_by": group_by,
+            "statistic": statistic, "start_date": start.isoformat(), "end_date": end.isoformat(),
+            "dataset_type": "timeseries" if timeseries else "aggregate",
+            "format": "jsonstore", "aggregation_unit": "Auto",
+        }
+        params.update({f"{dim}_filter": ",".join(ids) for dim, ids in filters.items()})
+        return self._json(_USER_INTERFACE, params).get("records", [])
+
+    def raw(
+        self, realm: str, start: date, end: date, filters: dict[str, list[str]],
+        fields: list[str] | None, max_rows: int,
+    ) -> tuple[list[dict], bool]:
+        if not self._token:
+            raise XdmodError("raw data needs an XDMoD token")
+        params = {"realm": realm, "start_date": start.isoformat(), "end_date": end.isoformat()}
+        if fields:
+            params["fields"] = ",".join(fields)
+        params.update({f"filters[{dim}]": ",".join(ids) for dim, ids in filters.items()})
+
+        response = self._send(_RAW_DATA, params, stream=True)
+        try:
+            if response.status_code >= 400:
+                response.read()
+            self._check(response)
+            header: list | None = None
+            rows: list[dict] = []
+            for line in response.iter_lines():
+                # Behind php-fpm the body also carries chunk-size lines; only arrays are data.
+                if not line.startswith("["):
+                    continue
+                try:
+                    values = json.loads(line)
+                except ValueError:
+                    raise UnexpectedResponse("XDMoD returned a malformed raw data line") from None
+                if header is None:
+                    header = values
+                    continue
+                if len(rows) >= max_rows:
+                    return rows, True
+                rows.append(dict(zip(header, values)))
+            if header is None:
+                raise UnexpectedResponse("XDMoD returned no raw data header")
+            return rows, False
+        finally:
+            response.close()
