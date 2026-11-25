@@ -58,6 +58,10 @@ class Client:
         )
 
     @property
+    def has_token(self) -> bool:
+        return self._token is not None
+
+    @property
     def public(self) -> Client:
         return Client(self._base_url, None, self._transport, self._timeout, self._verify)
 

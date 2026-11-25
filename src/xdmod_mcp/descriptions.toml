@@ -1,0 +1,37 @@
+# Plain-language descriptions, keyed by XDMoD's own realm, statistic and
+# group-by IDs. The built-in catalog (used when there is no token, because
+# XDMoD does not serve its descriptor publicly) is built from this file alone.
+# An ID XDMoD does not report is ignored when the descriptor is available.
+
+[realms.Jobs]
+name = "Jobs"
+description = "Jobs that ran on the site's resources: how many, how long they waited and ran, and how much compute they used."
+
+[realms.Jobs.statistics.job_count]
+label = "Number of Jobs Ended"
+description = "How many jobs finished in the period."
+
+[realms.Jobs.statistics.total_cpu_hours]
+label = "CPU Hours: Total"
+description = "Total core-hours of compute used by jobs that ended in the period."
+
+[realms.Jobs.statistics.avg_waitduration_hours]
+label = "Wait Hours: Per Job"
+description = "Average time a job waited in the queue before starting, in hours."
+
+[realms.Jobs.statistics.avg_wallduration_hours]
+label = "Wall Hours: Per Job"
+description = "Average time a job ran, in hours."
+
+[realms.Jobs.statistics.avg_processors]
+label = "Job Size: Per Job"
+description = "Average number of cores a job used."
+
+[realms.Jobs.dimensions]
+none = "None"
+resource = "Resource"
+queue = "Queue"
+person = "User"
+pi = "PI"
+jobsize = "Job Size"
+jobwalltime = "Job Wall Time"

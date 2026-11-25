@@ -1,0 +1,157 @@
+{
+ "totalCount": 1,
+ "data": [
+  {
+   "realms": {
+    "Jobs": {
+     "metrics": {
+      "job_count": {
+       "text": "Number of Jobs Ended",
+       "info": "The total number of Screwdriver jobs that ended within the selected duration.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "total_cpu_hours": {
+       "text": "CPU Hours: Total",
+       "info": "The total CPU hours (number of CPU cores x wall time hours) used by Screwdriver jobs.<br/>For each job, the CPU usage is aggregated. For example, if a job used 1000 CPUs for one minute, it would be aggregated as 1000 CPU minutes or 16.67 CPU hours.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_waitduration_hours": {
+       "text": "Wait Hours: Per Job",
+       "info": "The average time, in hours, a Screwdriver job waits before execution on the designated resource.<br/><i>Wait Time: </i>Wait time is defined as the linear time between submission of a job by a user until it begins to execute.",
+       "std_err": true,
+       "hidden_groupbys": []
+      },
+      "avg_wallduration_hours": {
+       "text": "Wall Hours: Per Job",
+       "info": "The average time, in hours, a job takes to execute.<br/>In timeseries view mode, the statistic shows the average wall time per job per time period. In aggregate view mode the statistic only includes the job wall hours between the defined time range. The wall hours outside the time range are not included in the calculation.<br /> <i>Wall Time:</i> Wall time is defined as the linear time between start and end time of execution for a particular job.",
+       "std_err": true,
+       "hidden_groupbys": []
+      },
+      "avg_processors": {
+       "text": "Job Size: Per Job (Core Count)",
+       "info": "The average job size per Screwdriver job.<br><i>Job Size: </i>The number of processor cores used by a (parallel) job.",
+       "std_err": true,
+       "hidden_groupbys": []
+      },
+      "utilization": {
+       "text": "Screwdriver CPU Utilization (%)",
+       "info": "The percentage of core time that a resource has been running jobs.<br/><i> Screwdriver CPU Utilization:</i> The ratio of the total CPU hours consumed by jobs over a given time period divided by the maximum CPU hours that the system could deliver (based on the number of cores present on the resource and the percent of the resource allocated through Screwdriver). This value does not take into account downtimes or outages. It is just calculated based on the number of cores in the resource specifications.",
+       "std_err": false,
+       "hidden_groupbys": []
+      }
+     },
+     "dimensions": {
+      "none": {
+       "text": "None",
+       "info": "Summarizes Jobs data reported to the Screwdriver database."
+      },
+      "nsfdirectorate": {
+       "text": "Decanal Unit",
+       "info": "Decanal Unit"
+      },
+      "parentscience": {
+       "text": "Department",
+       "info": "Department"
+      },
+      "gpucount": {
+       "text": "GPU Count",
+       "info": "A categorization of jobs into discrete groups based on the number of GPUs used by each job."
+      },
+      "jobsize": {
+       "text": "Job Size",
+       "info": "A categorization of jobs into discrete groups based on the number of cores used by each job."
+      },
+      "jobwaittime": {
+       "text": "Job Wait Time",
+       "info": "A categorization of jobs into discrete groups based on the total linear time each job waited."
+      },
+      "jobwalltime": {
+       "text": "Job Wall Time",
+       "info": "A categorization of jobs into discrete groups based on the total linear time each job took to execute."
+      },
+      "nodecount": {
+       "text": "Node Count",
+       "info": "A categorization of jobs into discrete groups based on node count."
+      },
+      "pi": {
+       "text": "PI",
+       "info": "The principal investigator of a project."
+      },
+      "fieldofscience": {
+       "text": "PI Group",
+       "info": "PI Group"
+      },
+      "qos": {
+       "text": "QOS",
+       "info": "The quality of service of the job"
+      },
+      "queue": {
+       "text": "Queue",
+       "info": "Queue pertains to the low level job queues on each resource."
+      },
+      "resource": {
+       "text": "Resource",
+       "info": "A resource is a remote computer that can run jobs."
+      },
+      "resource_type": {
+       "text": "Resource Type",
+       "info": "A categorization of resources into by their general capabilities."
+      },
+      "username": {
+       "text": "System Username",
+       "info": "The specific system username of the users who ran jobs."
+      },
+      "person": {
+       "text": "User",
+       "info": "A person who is on a PIs allocation, hence able to run jobs on resources."
+      }
+     },
+     "text": "Jobs",
+     "category": "Jobs"
+    },
+    "ResourceSpecifications": {
+     "metrics": {
+      "allocated_avg_number_of_cpu_cores": {
+       "text": "Average Number of CPU Cores: Allocated (Core Count)",
+       "info": "The average number of allocated CPU cores available per day during the days in which the resource(s) were operational during the selected time period. This does not take into account downtimes or outages of resources.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "total_avg_number_of_cpu_cores": {
+       "text": "Average Number of CPU Cores: Total (Core Count)",
+       "info": "The average number of CPU cores available per day during the days in which the resource(s) were operational during the selected time period. This does not take into account downtimes, outages of resources, or the percent of a resource allocated.",
+       "std_err": false,
+       "hidden_groupbys": []
+      }
+     },
+     "dimensions": {
+      "none": {
+       "text": "None",
+       "info": "Summarizes Resource Specifications data reported to the Screwdriver database."
+      },
+      "resource": {
+       "text": "Resource",
+       "info": "A resource is a remote computer that can run jobs."
+      },
+      "resource_allocation_type": {
+       "text": "Resource Allocation Type",
+       "info": "The resource allocation type is how the resource is allocated to users, such as CPU, Node, GPU, etc."
+      },
+      "resource_type": {
+       "text": "Resource Type",
+       "info": "A categorization of resources into by their general capabilities."
+      },
+      "provider": {
+       "text": "Service Provider",
+       "info": "A service provider is an institution that hosts resources."
+      }
+     },
+     "text": "ResourceSpecifications",
+     "category": "Resource Specifications"
+    }
+   }
+  }
+ ]
+}
