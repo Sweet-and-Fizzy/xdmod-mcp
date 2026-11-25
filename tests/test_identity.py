@@ -83,3 +83,19 @@ def test_an_oversized_token_file_is_refused_without_reading_it_whole(tmp_path):
     p = tmp_path / "token"; p.write_text("7." + "a" * 100_000); p.chmod(0o600)
     token, reason = read_token(p)
     assert token is None and "too large" in reason and "aaaa" not in reason
+
+
+def test_a_uid_without_a_passwd_entry_fails_closed(monkeypatch):
+    def missing(uid):
+        raise KeyError(uid)
+
+    monkeypatch.setattr(pwd, "getpwuid", missing)
+    identity = UnixIdentity()
+    assert identity.username() is None and "no passwd entry" in identity.reason()
+
+
+def test_the_token_reason_is_used_when_the_site_trusts_the_unix_user(site):
+    trusting = replace(site, trusted_unix_user=True)
+    assert "readable by others" in identity_for(trusting, None, "the token file x is readable by others").reason()
+    assert "no XDMoD token" in identity_for(trusting, None).reason()
+    assert "not enabled" in identity_for(replace(site, trusted_unix_user=False), None, "whatever").reason()

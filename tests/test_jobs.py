@@ -1,9 +1,21 @@
-from datetime import date, datetime, timezone
+import time
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
 from xdmod_mcp.identity import NoIdentity
 from xdmod_mcp.jobs import NoIdentityError, find_job, job_window, normalize_job_id, recent_jobs
+
+
+@pytest.fixture
+def tz(monkeypatch):
+    """Set the process time zone, as ood-agent does for tool servers."""
+    def use(name):
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+    yield use
+    monkeypatch.undo()
+    time.tzset()
 
 
 @pytest.mark.parametrize("raw,expected", [("12345", ("12345", None)), ("12345_7", ("12345", "7")),
@@ -14,7 +26,7 @@ def test_normalize_job_id(raw, expected):
 
 def test_window_runs_from_submit_to_start_plus_wallclock_padded():
     w = job_window(datetime(2017, 1, 1, 3), datetime(2017, 1, 1, 4), 3600 * 30, date(2017, 1, 9), 7)
-    assert w == (date(2016, 12, 31), date(2017, 1, 3))
+    assert w == (date(2016, 12, 31), date(2017, 1, 3), "")
 
 
 def test_window_never_reaches_past_today():
@@ -22,7 +34,7 @@ def test_window_never_reaches_past_today():
 
 
 def test_window_without_a_submit_time_looks_back_the_default_days():
-    assert job_window(None, None, None, date(2017, 1, 9), 7) == (date(2017, 1, 1), date(2017, 1, 9))
+    assert job_window(None, None, None, date(2017, 1, 9), 7) == (date(2017, 1, 1), date(2017, 1, 9), "")
 
 
 def test_a_future_time_is_rejected():
@@ -53,10 +65,60 @@ def test_finds_an_array_task_by_either_spelling(env):
     assert find_job(*env.args(job_id="2309600_3")).job["Local Job Id"] == "2309600[3]"
 
 
-def test_a_matching_submit_time_is_required_when_given(env):
+def test_a_matching_submit_time_chooses_among_matches_and_a_lone_match_is_never_excluded(env):
     sub = datetime.fromtimestamp(1483228800 - 3600 * 20, timezone.utc)
-    assert find_job(*env.args(submitted_at=sub)).state == "found"
-    assert find_job(*env.args(submitted_at=datetime(2016, 12, 25))).state == "not_found"
+    a = find_job(*env.args(submitted_at=sub))
+    assert a.state == "found" and "submit time" not in a.note
+    far = find_job(*env.args(submitted_at=datetime(2016, 12, 25)))
+    assert far.state == "found" and "submit time" in far.note
+
+
+def test_a_submit_time_picks_the_matching_job_among_several(env, monkeypatch):
+    rows = [
+        {"Local Job Id": "77", "Exit State": "FAILED", "Submit Time (Timestamp)": "1000", "End Time (Timestamp)": "900000"},
+        {"Local Job Id": "77", "Exit State": "COMPLETED", "Submit Time (Timestamp)": "5000000", "End Time (Timestamp)": "6000000"},
+    ]
+    monkeypatch.setattr(env.client, "raw", lambda *a, **k: (rows, False))
+    a = find_job(*env.args(job_id="77", submitted_at=datetime.fromtimestamp(1050, timezone.utc)))
+    assert a.job["Exit State"] == "FAILED"
+    b = find_job(*env.args(job_id="77", submitted_at=datetime.fromtimestamp(3000000, timezone.utc)))
+    assert b.state == "found" and b.job["Exit State"] == "COMPLETED" and "submit time" in b.note
+
+
+def test_a_naive_time_is_local_time(env, tz):
+    tz("America/New_York")  # the job was submitted at 2016-12-30 23:00 local (04:00 UTC)
+    a = find_job(*env.args(submitted_at=datetime(2016, 12, 30, 23, 0)))
+    assert a.state == "found" and "submit time" not in a.note
+
+
+def test_a_date_only_submit_time_only_anchors_the_window(env):
+    a = find_job(*env.args(submitted_at=date(2016, 12, 31)))
+    assert a.state == "found" and "submit time" not in a.note
+    assert env.seen[-1].url.params["start_date"] == "2016-12-30"
+
+
+def test_an_evening_time_with_an_offset_is_not_tomorrow(tz):
+    tz("America/New_York")
+    evening = datetime(2026, 11, 25, 20, 0, tzinfo=timezone(timedelta(hours=-5)))
+    start, end, _ = job_window(evening, None, None, date(2026, 11, 25), 7)
+    assert start == date(2026, 11, 24) and end == date(2026, 11, 25)
+    with pytest.raises(ValueError, match="future"):
+        job_window(datetime(2026, 11, 26, 1, 0, tzinfo=timezone(timedelta(hours=-5))), None, None, date(2026, 11, 25), 7)
+
+
+def test_an_old_submit_date_gives_a_capped_window_with_a_note():
+    start, end, note = job_window(datetime(2016, 6, 1), None, None, date(2017, 1, 9), 7)
+    assert (start, end) == (date(2016, 5, 31), date(2016, 7, 31)) and "60 days" in note
+
+
+def test_a_capped_window_reaches_the_request_and_the_note(env):
+    a = find_job(*env.args(submitted_at=datetime(2016, 6, 1), started_at=None, wallclock_seconds=None, job_id="9999999"))
+    params = env.seen[-1].url.params
+    assert (params["start_date"], params["end_date"]) == ("2016-05-31", "2016-07-31") and "60 days" in a.note
+
+
+def test_a_window_inside_the_cap_has_no_cap_note():
+    assert job_window(datetime(2017, 1, 1), None, None, date(2017, 1, 9), 7)[2] == ""
 
 
 def test_someone_elses_job_is_not_found(env):

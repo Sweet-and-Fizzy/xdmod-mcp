@@ -9,12 +9,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+
+
+log = logging.getLogger("xdmod_mcp.cache")
 
 
 def namespace_for(site_url: str, token: str | None) -> str:
@@ -47,16 +51,20 @@ class DiskCache:
             return None
 
     def put(self, key: str, value: Any) -> None:
-        self._ensure_dir()
-        fd, tmp = tempfile.mkstemp(dir=self._dir, suffix=".tmp")
+        """Best effort: a full or read-only home directory must not fail the answer."""
         try:
-            with os.fdopen(fd, "w") as f:
-                json.dump({"value": value}, f)
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, self._path(key))
-        except BaseException:
+            self._ensure_dir()
+            fd, tmp = tempfile.mkstemp(dir=self._dir, suffix=".tmp")
             try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+                with os.fdopen(fd, "w") as f:
+                    json.dump({"value": value}, f)
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, self._path(key))
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+        except OSError as e:
+            log.warning("could not write the cache in %s (%s); continuing without it", self._dir, e.strerror or type(e).__name__)

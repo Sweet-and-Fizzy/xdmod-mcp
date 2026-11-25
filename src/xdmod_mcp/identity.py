@@ -23,10 +23,13 @@ class Identity(Protocol):
 
 class UnixIdentity:
     def username(self) -> str | None:
-        return pwd.getpwuid(os.getuid()).pw_name
+        try:
+            return pwd.getpwuid(os.getuid()).pw_name
+        except KeyError:
+            return None  # fail closed: no name, no per-user answers
 
     def reason(self) -> str:
-        return ""
+        return "" if self.username() else "this account has no passwd entry"
 
 
 class NoIdentity:
@@ -53,11 +56,11 @@ class FixedIdentity:
         return ""
 
 
-def identity_for(site: Site, token: str | None) -> Identity:
+def identity_for(site: Site, token: str | None, token_reason: str = "") -> Identity:
     if not site.trusted_unix_user:
         return NoIdentity("this site has not enabled per-user answers")
     if not token:
-        return NoIdentity("no XDMoD token is connected")
+        return NoIdentity(token_reason or "no XDMoD token is connected")
     return UnixIdentity()
 
 

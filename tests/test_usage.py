@@ -101,3 +101,15 @@ def test_blank_filter_value_is_rejected(usage_env):
     with pytest.raises(ValueError, match="empty"):
         site_usage(*usage_env.site_args(filters={"resource": " "}))
     assert usage_env.data_requests == []
+
+
+def test_my_usage_refuses_a_realm_xdmod_would_not_narrow_to_the_user(usage_env):
+    from xdmod_mcp.catalog import load_catalog
+    from xdmod_mcp.client import Client
+    from helpers import body, fixture
+    catalog = load_catalog(Client("https://x", "7.s", transport=body(fixture("get_dw_descripter.json"))), usage_env.cache)
+    args = list(usage_env.args(realm="ResourceSpecifications", statistic="allocated_avg_number_of_cpu_cores", group_by="none"))
+    args[1] = catalog
+    with pytest.raises(ValueError, match="username"):
+        my_usage(*args)
+    assert usage_env.seen == []

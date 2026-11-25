@@ -87,3 +87,33 @@ def test_the_token_never_appears_in_answers(server_env):
     server = user_server(server_env)
     text = call(server, "describe_xdmod") + call(server, "my_recent_jobs", cluster="owens")
     assert "7.s" not in text
+
+
+def test_an_expired_token_does_not_break_describe_or_site_usage(server_env):
+    import httpx
+    from xdmod_mcp.cache import DiskCache
+    from xdmod_mcp.client import Client
+
+    def serve(request):
+        if request.url.params.get("operation") == "get_dw_descripter":
+            return httpx.Response(401, json={"message": "expired"})
+        return server_env._serve(request)
+
+    client = Client("https://x", "7.s", transport=httpx.MockTransport(serve))
+    server = build_server(server_env.site, client, FixedIdentity("jsmith"), DiskCache(server_env.tmp_path, "x"), lambda: server_env.today)
+    text = call(server, "describe_xdmod")
+    assert "built-in" in text and "expired" in text and "Data through" in text
+    usage = call(server, "site_usage", realm="Jobs", statistic="job_count", group_by="resource", start="2016-12-01", end="2016-12-31")
+    assert "Data through" in usage and "expired" in usage
+
+
+def test_a_date_only_submitted_at_finds_the_job(server_env):
+    text = call(user_server(server_env), "find_my_job", cluster="owens", job_id="2309582", submitted_at="2016-12-31")
+    assert "Found job 2309582" in text
+
+
+def test_find_my_job_asks_for_a_time_with_an_offset(server_env):
+    server = user_server(server_env)
+    import asyncio
+    tool = next(t for t in asyncio.run(server.list_tools()) if t.name == "find_my_job")
+    assert "offset" in tool.description

@@ -114,7 +114,16 @@ def my_usage(
     username = identity.username()
     if not username:
         raise NoIdentityError(identity.reason())
-    _validate(catalog, realm, statistic, group_by, start, end, today)
+    r = _validate(catalog, realm, statistic, group_by, start, end, today)
+    # XDMoD skips a filter for a dimension the realm lacks, which would return everyone's
+    # numbers as the user's. The built-in list has no username dimension, but it only
+    # stands in when the token was rejected and the request itself then says so.
+    missing = [d for d in ("username", "resource") if d not in r.dimensions]
+    if missing and catalog.source == "xdmod":
+        raise ValueError(
+            f"realm {realm} has no {' or '.join(missing)} dimension, so XDMoD cannot narrow it to your own jobs; "
+            "my_usage does not support this realm"
+        )
     if not clusters:
         raise ValueError("name at least one cluster")
     resource_ids = {cluster: resources.resource_id(cluster) for cluster in dict.fromkeys(clusters)}

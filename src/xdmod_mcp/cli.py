@@ -43,7 +43,7 @@ def _serve(config: Path, insecure: bool) -> int:
         log.warning("TLS certificate verification is off (--insecure)")
     client = Client(site.url, token, verify=not insecure)
     cache = DiskCache(site.cache_dir, namespace_for(site.url, token))
-    build_server(site, client, identity_for(site, token), cache).run("stdio")
+    build_server(site, client, identity_for(site, token, reason), cache).run("stdio")
     return 0
 
 

@@ -105,3 +105,20 @@ def test_descriptions_for_ids_xdmod_does_not_report_are_dropped(tmp_path, monkey
     assert "only_in_toml" not in from_xdmod.statistic_descriptions
     built_in = load_catalog(fixture_client("get_dw_descripter.json", token=None), DiskCache(tmp_path, "m")).realms["Jobs"]
     assert built_in.statistic_descriptions["only_in_toml"] == "Not in XDMoD."
+
+
+def test_an_unparseable_descriptor_is_an_error_and_is_not_cached(tmp_path):
+    import pytest
+    from xdmod_mcp.client import UnexpectedResponse
+    cache = DiskCache(tmp_path, "n")
+    bad = Client("https://x", "7.s", transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"success": True, "data": [{}]})))
+    with pytest.raises(UnexpectedResponse, match="descriptor"):
+        load_catalog(bad, cache)
+    assert cache.get("descriptor", timedelta(hours=1)) is None
+    assert load_catalog(fixture_client("get_dw_descripter.json"), cache).source == "xdmod"
+
+
+def test_a_rejected_token_falls_back_to_the_built_in_catalog_with_a_note(tmp_path):
+    rejected = Client("https://x", "7.s", transport=httpx.MockTransport(lambda r: httpx.Response(401, json={"message": "no"})))
+    cat = load_catalog(rejected, DiskCache(tmp_path, "n"))
+    assert cat.source == "built-in" and "expired" in cat.note

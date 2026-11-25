@@ -54,7 +54,7 @@ class Client:
         self._timeout = timeout
         self._verify = verify
         self._http = httpx.Client(
-            base_url=self._base_url, transport=transport, timeout=timeout, verify=verify
+            base_url=self._base_url, transport=transport, timeout=httpx.Timeout(timeout, connect=10), verify=verify
         )
 
     @property

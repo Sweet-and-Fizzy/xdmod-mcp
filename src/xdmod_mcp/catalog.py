@@ -14,7 +14,7 @@ from importlib import resources
 from typing import Literal
 
 from xdmod_mcp.cache import DiskCache
-from xdmod_mcp.client import Client
+from xdmod_mcp.client import Client, TokenRejected, UnexpectedResponse
 
 CATALOG_MAX_AGE = timedelta(hours=24)
 FRESHNESS_MAX_AGE = timedelta(hours=6)
@@ -35,6 +35,7 @@ class Realm:
 class Catalog:
     realms: dict[str, Realm]
     source: Literal["xdmod", "built-in"]
+    note: str = ""
 
 
 def _local() -> dict:
@@ -74,14 +75,31 @@ def _from_descriptor(descriptor: dict, local: dict) -> Catalog:
     return Catalog(realms, "xdmod")
 
 
+def _parsed(descriptor) -> Catalog | None:
+    try:
+        return _from_descriptor(descriptor, _local())
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return None
+
+
 def load_catalog(client: Client, cache: DiskCache) -> Catalog:
     if not client.has_token:
         return _built_in()
-    descriptor = cache.get("descriptor", CATALOG_MAX_AGE)
-    if descriptor is None:
+    cached = cache.get("descriptor", CATALOG_MAX_AGE)
+    catalog = _parsed(cached) if cached is not None else None
+    if catalog is not None:
+        return catalog
+    try:
         descriptor = client.descriptor()
-        cache.put("descriptor", descriptor)
-    return _from_descriptor(descriptor, _local())
+    except TokenRejected:
+        built_in = _built_in()
+        built_in.note = "your XDMoD connection has expired or was revoked, so the built-in list is shown; reconnect for the site's own"
+        return built_in
+    catalog = _parsed(descriptor)
+    if catalog is None:
+        raise UnexpectedResponse("XDMoD returned a descriptor in an unexpected shape")
+    cache.put("descriptor", descriptor)  # only a descriptor that parsed is kept
+    return catalog
 
 
 def freshness(client: Client, cache: DiskCache, resource_id: str, today: date) -> date | None:

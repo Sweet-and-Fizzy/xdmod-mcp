@@ -11,6 +11,9 @@ class ConfigError(Exception):
     """The site config is missing a key, has an unknown key, or has a wrong type."""
 
 
+MAX_JOB_WINDOW_DAYS = 60
+
+
 @dataclass(frozen=True)
 class Site:
     url: str
@@ -21,6 +24,14 @@ class Site:
     cache_dir: Path = Path("~/.cache/xdmod-mcp").expanduser()
     job_window_days: int = 7
     max_raw_rows: int = 50000
+
+    def __post_init__(self):
+        for key in ("job_window_days", "max_raw_rows"):
+            value = getattr(self, key)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ConfigError(f"'{key}' must be a positive integer")
+        if self.job_window_days > MAX_JOB_WINDOW_DAYS:
+            raise ConfigError(f"'job_window_days' must be at most {MAX_JOB_WINDOW_DAYS}")
 
 
 _KEYS = {

@@ -144,3 +144,9 @@ def test_aggregate_sends_the_aggregation_unit_and_defaults_to_auto():
     c.aggregate("Jobs", "job_count", "resource", D, D, {}, aggregation_unit="Day")
     assert seen[0].url.params["aggregation_unit"] == "Auto"
     assert seen[1].url.params["aggregation_unit"] == "Day"
+
+
+def test_connecting_has_a_short_timeout():
+    c = Client("https://x", "7.s")
+    assert c._http.timeout.connect == 10 and c._http.timeout.read == 120
+    assert c.public._http.timeout.connect == 10

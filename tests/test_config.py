@@ -29,3 +29,22 @@ def test_trusted_unix_user_defaults_off(tmp_path):
     p = tmp_path / "s.toml"; p.write_text('[site]\nurl="https://x/"\nname="X"\n')
     site = load_site(p)
     assert site.trusted_unix_user is False and site.url == "https://x"
+
+
+@pytest.mark.parametrize("key,value", [
+    ("job_window_days", "0"), ("job_window_days", "-3"), ("job_window_days", "61"),
+    ("max_raw_rows", "0"), ("max_raw_rows", "-1"),
+])
+def test_window_and_row_limits_must_be_positive_and_the_window_at_most_60_days(tmp_path, key, value):
+    p = tmp_path / "s.toml"; p.write_text(f'[site]\nurl="https://x"\nname="X"\n{key}={value}\n')
+    with pytest.raises(ConfigError, match=key):
+        load_site(p)
+
+
+def test_the_limits_are_checked_on_the_site_itself_and_60_days_is_allowed():
+    from xdmod_mcp.config import Site
+    assert Site(url="https://x", name="X", job_window_days=60).job_window_days == 60
+    with pytest.raises(ConfigError, match="max_raw_rows"):
+        Site(url="https://x", name="X", max_raw_rows=0)
+    with pytest.raises(ConfigError, match="job_window_days"):
+        Site(url="https://x", name="X", job_window_days=61)

@@ -50,13 +50,18 @@ def _day(value: str, label: str) -> date:
         raise ValueError(f"{label} must be a date as YYYY-MM-DD, not '{value}'") from None
 
 
-def _moment(value: str | None, label: str) -> datetime | None:
+def _moment(value: str | None, label: str) -> datetime | date | None:
+    """A date alone comes back as a date: it anchors a search but is not a time of day."""
     if value is None:
         return None
+    text = value.strip()
     try:
-        return datetime.fromisoformat(value.strip())
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            return datetime.fromisoformat(text)
     except ValueError:
-        raise ValueError(f"{label} must be an ISO date and time such as 2024-05-01T13:30:00, not '{value}'") from None
+        raise ValueError(f"{label} must be an ISO date and time such as 2024-05-01T13:30:00-04:00, not '{value}'") from None
 
 
 def _through(day: date | None, name: str) -> str:
@@ -117,7 +122,10 @@ def build_server(
         lines = [f"XDMoD at {site.name}."]
         if identity.username() is None:
             lines.append(f"Per-user answers are off: {identity.reason()}.")
-        lines += _describe_catalog(load_catalog(client, cache))
+        catalog = load_catalog(client, cache)
+        if catalog.note:
+            lines.append(f"Note: {catalog.note}.")
+        lines += _describe_catalog(catalog)
         lines.append("")
         for cluster in site.clusters:
             try:
@@ -141,6 +149,8 @@ def build_server(
             client, catalog, realm, statistic, group_by, _day(start, "start"), _day(end, "end"),
             filters or {}, site, today(), cache,
         )
+        if catalog.note:
+            answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
         return _usage_text(answer, resource_names())
 
     if identity.username() is None:
@@ -152,7 +162,7 @@ def build_server(
         cluster: str, job_id: str, submitted_at: str | None = None, started_at: str | None = None,
         wallclock_seconds: int | None = None,
     ) -> str:
-        """Find the signed-in user's own job by ID on one cluster. Give submitted_at, started_at (ISO date and time) and wallclock_seconds when known: they narrow the search and make the answer more reliable."""
+        """Find the signed-in user's own job by ID on one cluster. Give submitted_at and started_at as an ISO time with an offset, such as 2026-11-25T14:30:00-05:00 (a time without an offset is read as the server's local time), and wallclock_seconds, when known: they narrow the search and make the answer more reliable."""
         answer = find_job(
             client, resources, identity, cluster, job_id, _moment(submitted_at, "submitted_at"),
             _moment(started_at, "started_at"), wallclock_seconds, today(), site, cache,
@@ -189,6 +199,8 @@ def build_server(
             client, catalog, resources, identity, list(site.clusters) if clusters is None else clusters,
             realm, statistic, group_by, _day(start, "start"), _day(end, "end"), today(), cache,
         )
+        if catalog.note:
+            answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
         return _usage_text(answer, resource_names())
 
     return server

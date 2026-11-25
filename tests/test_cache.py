@@ -94,3 +94,12 @@ def test_a_directory_created_by_another_process_in_between_is_fine(tmp_path, mon
     c.put("k", 1)
     assert c.get("k", timedelta(hours=1)) == 1
     assert stat.S_IMODE((tmp_path / "abc").stat().st_mode) == 0o700
+
+
+def test_a_failed_write_is_a_logged_warning_not_an_error(tmp_path, caplog):
+    blocker = tmp_path / "blocked"; blocker.write_text("a file where the cache directory should be")
+    c = DiskCache(blocker / "root", "abc")
+    with caplog.at_level("WARNING"):
+        c.put("k", 1)
+    assert c.get("k", timedelta(hours=1)) is None
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
