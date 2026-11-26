@@ -1,4 +1,6 @@
 import os
+import shutil
+from pathlib import Path
 
 import httpx
 import pytest
@@ -6,7 +8,7 @@ import pytest
 from xdmod_mcp import cli
 from xdmod_mcp.client import Client
 from xdmod_mcp.cli import main
-from xdmod_mcp.identity import read_token_fd
+from xdmod_mcp.identity import read_token, read_token_fd
 
 
 def test_check_token_reports_ok_and_never_echoes_the_token(cli_env, capsys):
@@ -101,7 +103,7 @@ def test_a_token_fd_that_is_a_regular_file_is_refused(tmp_path):
     f = tmp_path / "t"; f.write_text("7.secret\n")
     fd = os.open(f, os.O_RDONLY)
     token, reason = read_token_fd(fd)
-    assert token is None and "not a pipe" in reason and "secret" not in reason and _is_closed(fd)
+    assert token is None and "not a pipe or socket" in reason and "secret" not in reason and _is_closed(fd)
 
 
 def test_a_token_fd_that_is_not_open_is_an_error():
@@ -118,6 +120,68 @@ def test_a_token_pipe_whose_writer_never_finishes_times_out():
         assert token is None and "did not finish" in reason and "part" not in reason and _is_closed(r)
     finally:
         os.close(w)
+
+
+def test_read_token_fd_accepts_a_socketpair_as_node_creates_for_stdio_pipes():
+    import socket
+
+    ours, theirs = socket.socketpair()
+    ours.sendall(b"7.sock\n"); ours.shutdown(socket.SHUT_WR)
+    fd = theirs.detach()
+    try:
+        assert read_token_fd(fd) == ("7.sock", "") and _is_closed(fd)
+    finally:
+        ours.close()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_read_token_fd_reads_what_node_writes_to_a_fourth_stdio_pipe(tmp_path):
+    import subprocess
+    import sys
+
+    child = (f"import sys; sys.path.insert(0, {str(Path(__file__).parent.parent / 'src')!r}); "
+             "from xdmod_mcp.identity import read_token_fd; t, r = read_token_fd(3); print(t, r == '')")
+    script = ("const c = require('child_process').spawn(process.argv[1], ['-c', process.argv[2]], "
+              "{stdio: ['ignore', 'inherit', 'inherit', 'pipe']}); c.stdio[3].end('7.node\\n');")
+    out = subprocess.run(["node", "-e", script, sys.executable, child], capture_output=True, text=True, timeout=30)
+    assert out.stdout.split() == ["7.node", "True"], out.stderr
+
+
+@pytest.mark.parametrize("fd", [0, 1, 2, -1])
+def test_read_token_fd_refuses_the_standard_streams_and_negatives(fd):
+    token, reason = read_token_fd(fd)
+    assert token is None and "3 or higher" in reason
+    os.fstat(1)  # stdout was not closed
+
+
+def test_read_token_fd_works_above_fd_setsize():
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    high = 1500
+    if soft <= high:
+        if hard != resource.RLIM_INFINITY and hard <= high:
+            pytest.skip("cannot raise the descriptor limit")
+        resource.setrlimit(resource.RLIMIT_NOFILE, (high + 10, hard))
+    r, _ = _pipe_with(b"7.high\n")
+    try:
+        os.dup2(r, high)
+    finally:
+        os.close(r)
+    assert read_token_fd(high) == ("7.high", "") and _is_closed(high)
+
+
+@pytest.mark.parametrize("data", [b"7.a\nmore\n", b"7.a b", b"7.\xff\xfe", b"7.caf\xc3\xa9"])
+def test_a_token_with_spaces_newlines_or_non_ascii_is_refused_from_a_pipe(data):
+    r, _ = _pipe_with(data)
+    token, reason = read_token_fd(r)
+    assert token is None and "not a valid token" in reason and "7." not in reason
+
+
+def test_a_token_with_inner_whitespace_is_refused_from_a_file(tmp_path):
+    f = tmp_path / "t"; f.write_text("7.a\nmore\n"); f.chmod(0o600)
+    token, reason = read_token(f)
+    assert token is None and "valid token" in reason and "7.a" not in reason
 
 
 def test_serve_reads_the_token_from_the_fd_over_the_token_file(cli_env, capsys):

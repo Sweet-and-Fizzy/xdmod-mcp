@@ -323,8 +323,60 @@ def test_token_pipe_reaches_the_spawned_server_and_only_through_the_pipe():
         return out.decode().split()
 
     original = stdio._create_platform_compatible_process
-    with run._token_pipe("7.pipetoken") as fd:
+    with run._spawn_passing_token_fds(), run._token_fd_for("7.pipetoken") as fd:
         assert anyio.run(spawn_and_read, fd) == ["7.pipetoken", "False"]
     assert stdio._create_platform_compatible_process is original
     with pytest.raises(OSError):
         os.fstat(fd)
+
+
+def test_concurrent_token_pipes_each_reach_only_their_own_server():
+    """With --jobs, tasks overlap and finish in any order: each server sees only its own pipe,
+    a no-token server sees none, and the SDK helper is unpatched once the run ends."""
+    import os
+    import sys
+
+    import anyio
+    import mcp.client.stdio as stdio
+
+    probe = ("import os, sys\nfor fd in range(3, 64):\n    try:\n        os.fstat(fd)\n    except OSError:\n        continue\n"
+             "    print(fd, os.read(fd, 100).decode().strip() or '-')\n")
+
+    async def spawn(token, started, release, results, key):
+        with run._token_fd_for(token) as fd:
+            started.set()
+            await release.wait()
+            process = await stdio._create_platform_compatible_process(sys.executable, ["-c", probe], env=dict(os.environ))
+            out = b""
+            async for chunk in process.stdout:
+                out += chunk
+            await process.wait()
+            results[key] = (fd, out.decode().split())
+
+    async def main():
+        results = {}
+        a_in, b_in, go_a, go_b, go_none = (anyio.Event() for _ in range(5))
+        async with anyio.create_task_group() as tg:
+            with run._spawn_passing_token_fds():
+                tg.start_soon(spawn, "7.aaa", a_in, go_a, results, "a")
+                await a_in.wait()
+                tg.start_soon(spawn, "7.bbb", b_in, go_b, results, "b")
+                await b_in.wait()
+                go_a.set()  # A finishes first, B is still open: not LIFO
+                while "a" not in results:
+                    await anyio.sleep(0.01)
+                tg.start_soon(spawn, None, anyio.Event(), go_none, results, "none")
+                go_none.set()
+                while "none" not in results:
+                    await anyio.sleep(0.01)
+                go_b.set()
+                while "b" not in results:
+                    await anyio.sleep(0.01)
+        return results
+
+    original = stdio._create_platform_compatible_process
+    results = anyio.run(main)
+    assert results["a"][1] == [str(results["a"][0]), "7.aaa"]
+    assert results["b"][1] == [str(results["b"][0]), "7.bbb"]
+    assert results["none"] == (None, [])
+    assert stdio._create_platform_compatible_process is original

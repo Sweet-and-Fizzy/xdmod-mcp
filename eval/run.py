@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import contextvars
 import importlib.util
 import json
 import os
@@ -252,41 +253,56 @@ def _strip_thinking(text: str | None) -> str:
     return re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
 
 
+_TASK_TOKEN_FD: contextvars.ContextVar[int | None] = contextvars.ContextVar("task_token_fd", default=None)
+
+
 @contextlib.contextmanager
-def _token_pipe(token: str | None):
-    """Yield the read end of a pipe holding the token, or None, and make the SDK's stdio client
-    pass that descriptor to the server it spawns. The SDK has no option for extra descriptors,
-    so its private process-creation helper is wrapped for the duration, and a renamed helper
-    fails here rather than silently dropping the token."""
-    if token is None:
-        yield None
-        return
+def _spawn_passing_token_fds():
+    """For the whole run, make the SDK's stdio client pass the current task's token pipe, if
+    it has one, to the server it spawns. The SDK has no option for extra descriptors, so its
+    private process-creation helper is wrapped, once, and a renamed helper fails here rather
+    than silently dropping the token. Tasks run concurrently; each reads its own pipe from a
+    context variable, so no task's server inherits another task's pipe."""
     import anyio
     import mcp.client.stdio as stdio
 
     if not hasattr(stdio, "_create_platform_compatible_process"):
-        raise RuntimeError("this mcp SDK version has no _create_platform_compatible_process; update _token_pipe")
+        raise RuntimeError("this mcp SDK version has no _create_platform_compatible_process; update _spawn_passing_token_fds")
+    original = stdio._create_platform_compatible_process
+
+    async def spawn(command, args, env=None, errlog=sys.stderr, cwd=None):
+        fd = _TASK_TOKEN_FD.get()
+        return await anyio.open_process([command, *args], env=env, stderr=errlog, cwd=cwd,
+                                        start_new_session=True, pass_fds=() if fd is None else (fd,))
+
+    stdio._create_platform_compatible_process = spawn
+    try:
+        yield
+    finally:
+        stdio._create_platform_compatible_process = original
+
+
+@contextlib.contextmanager
+def _token_fd_for(token: str | None):
+    """Yield the read end of a pipe holding the token, set as this task's token pipe, or None."""
+    if token is None:
+        yield None
+        return
     r, w = os.pipe()
     try:
         os.write(w, (token + "\n").encode())
     finally:
         os.close(w)
-    original = stdio._create_platform_compatible_process
-
-    async def spawn(command, args, env=None, errlog=sys.stderr, cwd=None):
-        return await anyio.open_process([command, *args], env=env, stderr=errlog, cwd=cwd,
-                                        start_new_session=True, pass_fds=(r,))
-
-    stdio._create_platform_compatible_process = spawn
+    reset = _TASK_TOKEN_FD.set(r)
     try:
         yield r
     finally:
-        stdio._create_platform_compatible_process = original
+        _TASK_TOKEN_FD.reset(reset)
         os.close(r)
 
 
 async def run_task(task: dict, args, endpoint: Endpoint, token: str | None, secrets: list[str], out: Path) -> dict:
-    with _token_pipe(token if task["identity"] == "usr" else None) as token_fd:
+    with _token_fd_for(token if task["identity"] == "usr" else None) as token_fd:
         return await _run_task(task, args, endpoint, token_fd, secrets, out)
 
 
@@ -411,7 +427,8 @@ async def main_async(args) -> int:
             return record
 
     try:
-        records = await asyncio.gather(*(one(t) for t in tasks))
+        with _spawn_passing_token_fds():
+            records = await asyncio.gather(*(one(t) for t in tasks))
     finally:
         await endpoint.close()
     table = summarize(records, secrets)
