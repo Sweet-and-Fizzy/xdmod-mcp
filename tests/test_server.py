@@ -116,3 +116,19 @@ def test_find_my_job_asks_for_a_time_with_an_offset(server_env):
     server = user_server(server_env)
     tool = next(t for t in list_tools(server) if t.name == "find_my_job")
     assert "offset" in tool.description
+
+
+def test_every_tool_is_annotated_read_only_with_a_title(server_env):
+    for tool in list_tools(user_server(server_env)):
+        a = tool.annotations
+        assert (a.read_only_hint, a.destructive_hint, a.idempotent_hint, a.open_world_hint) == (True, False, True, True), tool.name
+        assert tool.title, tool.name
+
+
+def test_descriptions_say_when_to_use_and_what_they_do_not_return(server_env):
+    import re
+
+    for tool in list_tools(user_server(server_env)):
+        d = tool.description
+        assert len(re.findall(r"[.!?](\s|$)", d)) >= 4, tool.name
+        assert re.search(r"\b(use|instead)\b", d, re.I), tool.name

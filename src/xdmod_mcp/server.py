@@ -14,6 +14,7 @@ from typing import Callable
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp_types import ToolAnnotations
 
 from xdmod_mcp import __version__
 from xdmod_mcp.cache import DiskCache
@@ -104,6 +105,76 @@ def _usage_text(answer: UsageAnswer, names: Callable[[str], str]) -> str:
         lines.append(f"Note: {answer.note}")
     return "\n".join(lines)
 
+# All five tools only read from XDMoD, so every one carries the same hints.
+READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
+
+DESCRIBE_XDMOD = (
+    "Lists what this site's XDMoD can answer: the realms (kinds of data, such as Jobs), the statistics "
+    "and group-bys available in each, the clusters you can ask about, and how recent each cluster's data is. "
+    "Use it first, because the realm, statistic and group_by values and the cluster names that the other tools "
+    "take are the IDs and names listed here. "
+    "XDMoD calls a cluster or partition a resource, and this tool shows which resource each cluster maps to. "
+    "XDMoD loads data from the scheduler periodically, often nightly, so a job that finished in the last day "
+    "may not be loaded yet. "
+    "It does not return usage numbers or individual jobs: use site_usage, my_usage or my_recent_jobs for those. "
+    "It also says whether the per-user tools are available, which they are only when the site connected a token."
+)
+
+SITE_USAGE = (
+    "Answers a site-wide usage question from XDMoD's public view, such as total CPU hours by queue in a month. "
+    "Use it for how the whole site is used; use my_usage instead for your own totals. "
+    "It never returns another user's individual jobs, and this version has no job performance data such as "
+    "CPU efficiency or memory over time. "
+    "`realm` is the kind of data (for example Jobs), `statistic` is the measure to report (for example job_count "
+    "or total_cpu_hours), and `group_by` is how to split the result (for example resource, queue or none for one "
+    "total). "
+    "Get all three IDs from describe_xdmod rather than guessing them. "
+    "`start` and `end` are dates in YYYY-MM-DD form, and data for the last day or so may not be loaded yet. "
+    "`filters` optionally narrows the result and maps a group-by to a name, such as {\"queue\": \"gpu\"}; "
+    "names are matched to XDMoD's own, and a name that is ambiguous or unknown comes back as an error that "
+    "lists the choices."
+)
+
+FIND_MY_JOB = (
+    "Finds one of the signed-in user's own jobs by scheduler job ID on a single cluster and returns its details, "
+    "such as when it ran and what it requested. "
+    "Use it when you already know the job ID; use my_recent_jobs instead to browse or compare several jobs, "
+    "and my_usage for totals. "
+    "`cluster` must be one that describe_xdmod lists (XDMoD calls these resources). "
+    "`submitted_at` and `started_at` are optional ISO times with an offset, such as 2026-11-25T14:30:00-05:00 "
+    "(a time without an offset is read as the server's local time), and `wallclock_seconds` is the optional run "
+    "time in seconds: job IDs can be reused, so these narrow the search and make the answer more reliable. "
+    "It only answers about the signed-in user, and a job that belongs to someone else looks exactly like one "
+    "that does not exist. "
+    "A job that finished in the last day may not be loaded into XDMoD yet, and the answer says so when that "
+    "is the likely reason."
+)
+
+MY_RECENT_JOBS = (
+    "Lists the signed-in user's own recent jobs on one cluster, newest first, with what each requested and used. "
+    "Use it to see what ran recently or to compare requested with used resources such as time and cores; "
+    "use find_my_job instead when you know a specific job ID, and my_usage for totals. "
+    "`cluster` must be one that describe_xdmod lists (XDMoD calls these resources). "
+    "`days` is how far back to look, up to 60, and defaults to 14. "
+    "It never returns other users' jobs, and this version has no job performance data such as CPU efficiency "
+    "or memory over time. "
+    "XDMoD loads data periodically, often nightly, so a job from the last day may be missing."
+)
+
+MY_USAGE = (
+    "Reports the signed-in user's own usage totals, such as CPU hours or job counts, shown per cluster and "
+    "never summed across clusters. "
+    "Use it for how much you used over a period; use my_recent_jobs instead to see individual jobs, and "
+    "find_my_job for one known job ID. "
+    "`realm` is the kind of data (for example Jobs), `statistic` is the measure to report, and `group_by` is "
+    "how to split the result; get all three IDs from describe_xdmod. "
+    "`start` and `end` are dates in YYYY-MM-DD form. "
+    "`clusters` is an optional list of clusters (XDMoD calls these resources) and defaults to every cluster "
+    "at this site. "
+    "It only answers about the signed-in user, never other users, and data from the last day or so may not "
+    "be loaded yet."
+)
+
 
 SERVER_INSTRUCTIONS = (
     "Call describe_xdmod first: it lists what can be asked and how recent each cluster's data is. "
@@ -126,10 +197,9 @@ def build_server(
         by_id = {str(v["id"]): str(v["name"]) for v in client.public.dimension_values("Jobs", "resource")}
         return lambda rid: by_id.get(rid, "a resource XDMoD does not list")
 
-    @server.tool()
+    @server.tool(title="What XDMoD can answer", description=DESCRIBE_XDMOD, annotations=READ_ONLY)
     @_tool_errors
     def describe_xdmod() -> str:
-        """What can be asked of this site's XDMoD: realms, statistics, group-bys, and how recent each cluster's data is. Call this first."""
         lines = [f"XDMoD at {site.name}."]
         if identity.username() is None:
             lines.append(f"Per-user answers are off: {identity.reason()}.")
@@ -148,13 +218,12 @@ def build_server(
             lines.append("Data freshness unknown: no clusters are configured.")
         return "\n".join(lines)
 
-    @server.tool(name="site_usage")
+    @server.tool(name="site_usage", title="Site usage", description=SITE_USAGE, annotations=READ_ONLY)
     @_tool_errors
     def site_usage_answer(
         realm: str, statistic: str, group_by: str, start: str, end: str,
         filters: dict[str, str] | None = None,
     ) -> str:
-        """Site-wide usage from XDMoD's public view. Dates are YYYY-MM-DD. `filters` maps a group-by to a name, e.g. {"queue": "gpu"}; names are matched to XDMoD's own."""
         catalog = load_catalog(client, cache)
         answer = site_usage(
             client, catalog, realm, statistic, group_by, _day(start, "start"), _day(end, "end"),
@@ -167,13 +236,12 @@ def build_server(
     if identity.username() is None:
         return server
 
-    @server.tool()
+    @server.tool(title="Find one of my jobs", description=FIND_MY_JOB, annotations=READ_ONLY)
     @_tool_errors
     def find_my_job(
         cluster: str, job_id: str, submitted_at: str | None = None, started_at: str | None = None,
         wallclock_seconds: int | None = None,
     ) -> str:
-        """Find the signed-in user's own job by ID on one cluster. Give submitted_at and started_at as an ISO time with an offset, such as 2026-11-25T14:30:00-05:00 (a time without an offset is read as the server's local time), and wallclock_seconds, when known: they narrow the search and make the answer more reliable."""
         answer = find_job(
             client, resources, identity, cluster, job_id, _moment(submitted_at, "submitted_at"),
             _moment(started_at, "started_at"), wallclock_seconds, today(), site, cache,
@@ -188,10 +256,9 @@ def build_server(
             lines.append(f"Note: {answer.note}")
         return "\n".join(lines)
 
-    @server.tool()
+    @server.tool(title="My recent jobs", description=MY_RECENT_JOBS, annotations=READ_ONLY)
     @_tool_errors
     def my_recent_jobs(cluster: str, days: int = 14) -> str:
-        """The signed-in user's own recent jobs on one cluster, newest first. `days` is how far back, up to 60."""
         rows, fresh, note = recent_jobs(client, resources, identity, cluster, days, today(), site, cache)
         lines = _rows(rows) or [f"No jobs of yours were found on {cluster} in that period."]
         lines.append(_through(fresh, cluster))
@@ -199,12 +266,11 @@ def build_server(
             lines.append(f"Note: {note}")
         return "\n".join(lines)
 
-    @server.tool(name="my_usage")
+    @server.tool(name="my_usage", title="My usage", description=MY_USAGE, annotations=READ_ONLY)
     @_tool_errors
     def my_usage_answer(
         realm: str, statistic: str, group_by: str, start: str, end: str, clusters: list[str] | None = None,
     ) -> str:
-        """The signed-in user's own usage, per cluster and never summed. Dates are YYYY-MM-DD. `clusters` defaults to every cluster at this site."""
         catalog = load_catalog(client, cache)
         answer = my_usage(
             client, catalog, resources, identity, list(site.clusters) if clusters is None else clusters,
