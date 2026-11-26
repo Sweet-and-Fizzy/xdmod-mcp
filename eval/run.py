@@ -58,10 +58,13 @@ def _norm(text: str) -> str:
 
 _MON = "(?:" + "|".join(f"{m}|{m[:3]}\\.?" for m in _MONTHS) + ")"
 _DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+# A day before a month counts as a date only with a year after it or a full month name, and "may"
+# only with a year, so "the 2 may differ" keeps its 2.
+_FULL_MON = "(?:" + "|".join(m for m in _MONTHS if m != "may") + ")"
 # Dates and times are not quantities: removed before numbers are read, so "2017-01-05" is not a 5.
 _DATE_OR_TIME = re.compile(
     rf"\b\d{{4}}-\d{{2}}-\d{{2}}(?:[T ]\d{{1,2}}:\d{{2}}(?::\d{{2}})?)?"
-    rf"|\b{_MON} {_DAY}(?:,? \d{{4}})?\b|\b{_DAY} (?:of )?{_MON}(?:,? \d{{4}})?\b"
+    rf"|\b{_MON} {_DAY}(?:,? \d{{4}})?\b|\b{_DAY} (?:of )?(?:{_MON},? \d{{4}}|{_FULL_MON})\b"
     rf"|\b\d{{1,2}}/\d{{1,2}}/\d{{4}}\b|\b\d{{1,2}}:\d{{2}}(?::\d{{2}})?\b",
     re.IGNORECASE,
 )
@@ -94,11 +97,20 @@ def _date_pattern(day: str) -> str:
 
 # Freshness is the last loaded day stated as such, near words that say so, not just any mention
 # of the date (which many prompts contain).
-_FRESH_WORDS = r"(?:data|loaded|through|as of|up to|latest|current|until)"
+_FRESH_WORDS = re.compile(r"\b(?:data|loaded|through|as of|up to|latest|current|until|recent|freshness)\b", re.IGNORECASE)
+# "through", "until" and "up to" right after a date join a range ("December 30 through January 1").
+_RANGE_WORDS = {"through", "until", "up to"}
+_ENDS_WITH_DATE = re.compile(rf"(?:{_DATE_OR_TIME.pattern})\W*$", re.IGNORECASE)
 
 
-def _freshness_pattern(day: str) -> str:
-    return rf"\b{_FRESH_WORDS}\W+(?:\w+\W+){{0,4}}(?:{_date_pattern(day)})"
+def _states_freshness(answer: str, day: str) -> bool:
+    target = re.compile(rf"\W+(?:\w+\W+){{0,4}}?(?:{_date_pattern(day)})", re.IGNORECASE)
+    for word in _FRESH_WORDS.finditer(answer):
+        if word.group(0).lower() in _RANGE_WORDS and _ENDS_WITH_DATE.search(answer[:word.start()]):
+            continue
+        if target.match(answer, word.end()):
+            return True
+    return False
 
 
 def _fact(fact, answer: str) -> str | None:
@@ -131,7 +143,7 @@ def check(task: dict, transcript: dict) -> dict:
     (`must_not_call`), a tool error was not followed by a successful call of the same tool,
     a fact is missing from the answer (`facts`), or the answer does not state how recent the
     data is (`freshness`: the last loaded day, within a few words after "data", "through",
-    "as of" and the like)."""
+    "as of" and the like, where "through" does not join two dates)."""
     reasons = []
     answer = transcript.get("answer") or ""
     if transcript.get("stop") != "answer" or not answer.strip():
@@ -154,7 +166,7 @@ def check(task: dict, transcript: dict) -> dict:
     for fact in task.get("facts", []):
         if (why := _fact(fact, answer)) is not None:
             reasons.append(why)
-    if (day := task.get("freshness")) and not re.search(_freshness_pattern(day), answer, re.IGNORECASE):
+    if (day := task.get("freshness")) and not _states_freshness(answer, day):
         reasons.append(f"answer does not say the data is through {day} (freshness)")
     return {"passed": not reasons, "reasons": reasons, "unrecovered_errors": len(unrecovered)}
 

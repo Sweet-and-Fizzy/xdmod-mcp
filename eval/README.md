@@ -41,6 +41,7 @@ All runs used the demo model at temperature 0, on 2026-11-25.
 | 5 | tasks.yaml | 26/26 (100%) | 0 | 221,744 / 5,817 | duration checkers accept hyphens, see below |
 | 6 | tasks.yaml | 26/26 (100%) | 0 | 234,987 / 5,918 | stricter checkers (round 1); no tool change |
 | held-out 2 | heldout.yaml | 7/7 (100%) | 0 | 63,437 / 1,425 | stricter checkers (round 1); no tool change |
+| 7 | tasks.yaml | 25/26 (96%) | 0 | 235,006 / 6,342 | round 2 checkers; no tool change |
 
 Run 1 failed two tasks.
 
@@ -67,6 +68,20 @@ In the held-out set only h_failures changed, because it had the same bare-word p
 Re-scoring the old transcripts with the new checkers changes one result: run 1's cpu_new_years_day had passed only because the prompt held the date, so run 1 was really 23/26 (88%). Run 5 and the first held-out run still score 26/26 and 7/7. Run 6, with the stricter checkers, passed 26/26, and its answers read as right on inspection (for example "None of your jobs in the last week asked for more cores than they used", "7 jobs ... on New Year's Eve ... 7 jobs ... on New Year's Day"). No tool change was needed, so none was made.
 
 The server's stderr log is now redacted after each task as well, like the transcripts.
+
+### Round 2: counts and ranges
+
+A second review found three checkers that still passed wrong answers, and the fixes are unit-tested on the reviewer's wrong and right answers.
+
+cores_overrequest now fails any answer that names a job ID, since no job over-requested, and its positive pattern also accepts "all 14 of your jobs ... used", "each of your" and "none of them". Before, "Job 6108023 requested 72 cores and used 8 ... no jobs besides it" passed.
+
+eve_vs_day now fails any count other than 7 stated next to New Year's Eve or Day, December 31 or January 1, in either order ("New Year's Day: 0 jobs", "2 on January 1"). It also accepts "seven" and "7 ... each day".
+
+The freshness check no longer counts "through", "until" or "up to" right after a date, where they join a range ("From December 30, 2016 through January 1, 2017, robertson delivered ..." used to pass cpu_vs_cluster). It now also accepts "recent" and "freshness" as freshness words. Separately, numbers() no longer drops a count before "may" ("the 2 may differ"): a day before a month is a date only with a year after it, or with a full month name other than May.
+
+The held-out set is spent and was not changed or run again. Its h_failures positive pattern is over-strict: it would fail a right answer phrased "All 14 of your jobs completed", because "all 14 of your jobs" does not match "all (of )?(your|the|14)( \w+)? jobs". Both held-out runs happened to phrase it in a way that passed.
+
+Re-scored offline with the round 2 checkers, without calling the model: run 6 is 25/26 and held-out 2 is 7/7 (run 5 is 25/26 and the first held-out run 7/7). Run 7, a fresh run, is 25/26 (96%), so no tool was changed. The one failure in runs 5, 6 and 7 is the same: cores_overrequest answered correctly ("None of your jobs in the last week asked for more cores than they used. All 14 jobs on Robertson used exactly the number of cores they requested") and then listed all 14 job IDs. The new rule that a right answer names no job fails it. That is a strict checker, not a wrong answer, and it was left as ruled.
 
 ### Other observations
 

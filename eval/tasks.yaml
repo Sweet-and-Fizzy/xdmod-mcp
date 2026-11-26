@@ -50,8 +50,9 @@ tasks:
     prompt: Which of my jobs in the last week asked for far more cores than they used?
     must_call: [my_recent_jobs]
     facts:
-      - regex: '\bnone of (your|the|these|those)( \w+)? jobs\b|\bno jobs?\b|\bnot any( of)?( your)? jobs\b|\ball (of )?(your|the|14)( \w+)? jobs\b[^.]*\b(used|requested|matched)\b'
-      - not_regex: '\b6\d{6}\b[^.\n]{0,40}\b(asked for|requested) (far |many |much )?more\b'
+      - regex: '\bnone of (your|the|these|those|them)\b|\bno jobs?\b|\bnot any( of)?( your)? jobs\b|\ball( 14)?( of)? (your|the|14)( \d+| \w+)? jobs\b[^.]*\b(used|requested|matched)\b|\beach of (your|the|them)\b|\bevery job\b[^.]*\bused\b'
+      # No job over-requested, so a right answer names no job.
+      - not_regex: '\b6\d{6}\b'
     freshness: "2017-01-01"
 
   - id: cpu_vs_cluster
@@ -80,8 +81,10 @@ tasks:
     must_call: ["my_recent_jobs|my_usage"]
     facts:
       # 7 on each day: both counts must be 7, stated twice or as "7 on each day".
-      - regex: '(?s)\b7\b.*\b7\b|\b7\b[^.]*\b(each|both)\b|\b(each|both)\b[^.]*\b7\b'
-      - not_regex: '\b(0|1|2|3|4|5|6|8|9|1[0-4])\s+(jobs?\s+)?(finished\s+|ended\s+)?on\s+new\s+year'
+      - regex: '(?s)\b(7|seven)\b.*\b(7|seven)\b|\b(7|seven)\b[^.]*\b(each|both)\b|\b(each|both)\b[^.]*\b(7|seven)\b'
+      # Any other count stated for one of the two days, before or after the day.
+      - not_regex: >-
+          \b(?:[0-689]|1\d|[2-9]\d|zero|one|two|three|four|five|six|eight|nine|ten)\b(?![-/:]\d)\s*(?:jobs?\s+)?(?:(?:finished|ended|completed|ran)\s+)?(?:on|for)\s+(?:the\s+)?(?:new\s+year(?:'|’)?s?(?:'|’)?\s+(?:eve|day)|eve\b|day\b|dec(?:ember|\.)?\s+31|jan(?:uary|\.)?\s+1\b)|(?:new\s+year(?:'|’)?s?(?:'|’)?\s+(?:eve|day)|\beve\b|dec(?:ember|\.)?\s+31(?:st)?|jan(?:uary|\.)?\s+1(?:st)?\b)(?:[\s:,()\-–—]|\b(?:you|had|there|were|finished|ended|only|just|with)\b)*\b(?:[0-689]|1\d|[2-9]\d|zero|one|two|three|four|five|six|eight|nine|ten)\b(?![-/:]\d)
 
   - id: wait_vs_cluster
     identity: usr

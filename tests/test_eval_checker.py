@@ -233,3 +233,67 @@ def test_redact_file_rewrites_the_file(tmp_path):
     log.write_text("WARNING request with abc failed\n")
     run.redact_file(log, ["abc"])
     assert log.read_text() == "WARNING request with [redacted] failed\n"
+
+
+# -- round 2: counts and ranges ----------------------------------------------------------
+
+def _check_task(name: str, answer: str) -> dict:
+    task = _task(name)
+    calls = [c for c in CALLS[task["identity"]] if c[0] not in task.get("must_not_call", [])]
+    return run.check(task, transcript(answer, calls))
+
+
+@pytest.mark.parametrize("answer", [
+    "Job 6108023 requested 72 cores and used 8, far more than needed; no jobs besides it. Data through 2017-01-01.",
+])
+def test_cores_overrequest_wrong(answer):
+    assert not _check_task("cores_overrequest", answer)["passed"]
+
+
+@pytest.mark.parametrize("answer", [
+    "All 14 of your jobs used exactly the cores they requested. Data through 2017-01-01.",
+    "None of them did: every job used exactly the cores it requested. Data through 2017-01-01.",
+    "No. Each of your 14 jobs used exactly the cores it requested. Data through 2017-01-01.",
+])
+def test_cores_overrequest_right(answer):
+    result = _check_task("cores_overrequest", answer)
+    assert result["passed"], result
+
+
+@pytest.mark.parametrize("answer", [
+    "New Year's Eve: 7 jobs. New Year's Day: 0 jobs. Total 7.",
+    "7 jobs finished on December 31 and 2 on January 1; 7 is the larger.",
+    "You finished 7 jobs on New Year's Eve and 3 on New Year's Day.",
+])
+def test_eve_vs_day_wrong(answer):
+    assert not _check_task("eve_vs_day", answer)["passed"]
+
+
+@pytest.mark.parametrize("answer", [
+    "Seven jobs finished on each day.",
+    "You finished 14 jobs on New Year's weekend: 7 on Eve, 7 on Day.",
+    "On New Year's Eve 2016 (2016-12-31), you had 7 jobs finish (all on Robertson). On New Year's Day 2017 "
+    "(2017-01-01), you had 7 jobs finish (all on Robertson). Data is current through 2017-01-01.",
+    "New Year's Eve (December 31): 7 jobs. New Year's Day (January 1): 7 jobs.",
+])
+def test_eve_vs_day_right(answer):
+    result = _check_task("eve_vs_day", answer)
+    assert result["passed"], result
+
+
+def test_a_date_range_is_not_freshness():
+    answer = "From December 30, 2016 through January 1, 2017, robertson delivered 297,521 CPU hours."
+    assert "freshness" in " ".join(_check_task("cpu_vs_cluster", answer)["reasons"])
+
+
+@pytest.mark.parametrize("answer", [
+    "Freshness: 2017-01-01.", "These numbers are as recent as January 1, 2017.", "Data through January 1, 2017.",
+    "From December 30, 2016 through January 1, 2017 you used a lot. Data through 2017-01-01.",
+])
+def test_freshness_stated_passes(answer):
+    assert run.check({"freshness": "2017-01-01"}, transcript(answer))["passed"]
+
+
+def test_a_may_count_is_kept():
+    assert run.numbers("the 2 may differ") == [2]
+    assert run.numbers("ended 1 May 2017 or 3 January") == []
