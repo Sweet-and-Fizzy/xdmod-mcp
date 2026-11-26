@@ -1,5 +1,6 @@
 # Held-out tasks, in the same form as tasks.yaml. They were written before any tuning, were not
-# used while tuning descriptions and schemas, and are run once at the end.
+# used while tuning descriptions and schemas, and are run once at the end. After review, h_failures'
+# facts were tightened (they matched almost any prose) and the set was re-scored by one more run.
 
 tasks:
   - id: h_big_jobs
@@ -26,7 +27,8 @@ tasks:
     prompt: Did any of my jobs on robertson fail or get cancelled recently?
     must_call: [my_recent_jobs]
     facts:
-      - regex: '\b(no|none|all (of )?(your|the|14)|every|each)\b'
+      - regex: '\bnone of (your|the|these|those)( \w+)? jobs\b|\bno jobs?\b|\bnot any( of)?( your)? jobs\b|\ball (of )?(your|the|14)( \w+)? jobs\b[^.]*\b(completed|finished|succeeded)\b'
+      - not_regex: '\b6\d{6}\b[^.\n]{0,30}\b(failed|was cancell?ed|got cancell?ed)\b'
       - "completed"
     freshness: "2017-01-01"
 

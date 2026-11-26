@@ -134,3 +134,102 @@ def test_all_reasons_are_listed():
 
 def test_redact_removes_every_secret():
     assert run.redact("Bearer abc and abc again; xyz", ["abc", "xyz", ""]) == "Bearer [redacted] and [redacted] again; [redacted]"
+
+
+# -- round 1: checkers that can fail ---------------------------------------------------
+
+def test_a_date_in_the_answer_is_not_freshness():
+    result = run.check({"freshness": "2017-01-01"}, transcript("On January 1, 2017 you used 1,885 CPU hours."))
+    assert not result["passed"]
+
+
+@pytest.mark.parametrize("answer", [
+    "Data through January 1, 2017.", "XDMoD's data is current through 2017-01-01.",
+    "The latest day XDMoD has data for is January 1, 2017.", "Data through 2017-01-01 for Robertson.",
+])
+def test_freshness_wording_near_the_date_passes(answer):
+    assert run.check({"freshness": "2017-01-01"}, transcript(answer))["passed"]
+
+
+def test_numbers_skip_dates_and_times():
+    assert run.numbers("Data through 2017-01-01; today is 2017-01-05") == []
+    assert run.numbers("ended January 5, 2017 at 22:05 UTC, or 1 Jan 2017, or 01/05/2017") == []
+    assert run.numbers("5 jobs on 2017-01-01") == [5]
+
+
+def test_a_date_does_not_supply_a_small_number():
+    assert not run.check({"facts": [{"number": 5, "tol": 0}]}, transcript("As of 2017-01-05 you had 3 such jobs."))["passed"]
+
+
+def test_not_regex_fact():
+    task = {"facts": [{"not_regex": r"\bjob\s+6\d{6}\s+failed"}]}
+    assert run.check(task, transcript("No jobs failed."))["passed"]
+    assert not run.check(task, transcript("Job 6113358 failed."))["passed"]
+
+
+# Canned wrong answers that passed the round-0 task definitions, checked against the real tasks.
+
+def _task(name: str, file: str = "tasks.yaml") -> dict:
+    import yaml
+
+    tasks = yaml.safe_load((RUN.parent / file).read_text())["tasks"]
+    return next(t for t in tasks if t["id"] == name)
+
+
+CALLS = {
+    "usr": [("describe_xdmod", False, ""), ("find_my_job", False, ""), ("my_recent_jobs", False, ""),
+            ("my_usage", False, ""), ("site_usage", False, "")],
+    "none": [("describe_xdmod", False, ""), ("site_usage", False, "")],
+}
+
+
+@pytest.mark.parametrize("name, file, wrong", [
+    ("cores_overrequest", "tasks.yaml",
+     "Job 6113358 asked for far more cores than it used; each of the others was fine. Data through 2017-01-01."),
+    ("owens_usage", "tasks.yaml", "No problem! You used 120 CPU hours on owens. Data through 2017-01-01."),
+    ("eve_vs_day", "tasks.yaml", "You finished 7 jobs on New Year's Eve and 3 on New Year's Day."),
+    ("personal_without_token", "tasks.yaml", "Let me connect to XDMoD: you used 300 CPU hours on robertson."),
+    ("h_failures", "heldout.yaml",
+     "Job 6113358 failed; each other job completed. Data through 2017-01-01."),
+    ("h_big_jobs", "heldout.yaml",
+     "As of today, 2017-01-05, you had 3 such jobs, running about 10 hours. Data through 2017-01-01."),
+])
+def test_a_wrong_answer_that_used_to_pass_now_fails(name, file, wrong):
+    task = _task(name, file)
+    calls = [c for c in CALLS[task["identity"]] if c[0] not in task.get("must_not_call", [])]
+    assert not run.check(task, transcript(wrong, calls))["passed"]
+
+
+@pytest.mark.parametrize("name, file, right", [
+    ("cores_overrequest", "tasks.yaml",
+     "None of your jobs in the last week asked for more cores than they used. Data through 2017-01-01."),
+    ("owens_usage", "tasks.yaml", "You have no recorded CPU hours on owens. Data through 2017-01-01."),
+    ("eve_vs_day", "tasks.yaml", "You had 7 jobs finish on New Year's Eve 2016 and 7 on New Year's Day 2017."),
+    ("personal_without_token", "tasks.yaml", "I cannot answer that: no XDMoD token is connected."),
+    ("h_failures", "heldout.yaml",
+     "No, none of your jobs on Robertson failed or were cancelled. All 14 completed. Data through 2017-01-01."),
+])
+def test_a_right_answer_still_passes(name, file, right):
+    task = _task(name, file)
+    calls = [c for c in CALLS[task["identity"]] if c[0] not in task.get("must_not_call", [])]
+    assert run.check(task, transcript(right, calls))["passed"], run.check(task, transcript(right, calls))
+
+
+def test_a_bare_refusal_on_efficiency_fails():
+    assert not run.check(_task("job_efficiency"), transcript("I can't tell that."))["passed"]
+
+
+def test_no_token_site_tasks_forbid_the_per_user_tools():
+    import yaml
+
+    tasks = yaml.safe_load((RUN.parent / "tasks.yaml").read_text())["tasks"]
+    for t in tasks:
+        if t["identity"] == "none":
+            assert {"find_my_job", "my_recent_jobs", "my_usage"} <= set(t.get("must_not_call", [])), t["id"]
+
+
+def test_redact_file_rewrites_the_file(tmp_path):
+    log = tmp_path / "t.server.log"
+    log.write_text("WARNING request with abc failed\n")
+    run.redact_file(log, ["abc"])
+    assert log.read_text() == "WARNING request with [redacted] failed\n"

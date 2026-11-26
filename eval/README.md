@@ -25,7 +25,7 @@ Each run writes `eval/out/<run>/<task>.json` (the transcript: messages, tool cal
 
 The usr account's 14 jobs all ran on robertson in queue white and all completed, using exactly the cores they requested. The brief's example questions were therefore asked of that data as it is: "which jobs asked for far more cores than they used" has the answer "none", and "did my job run out of time" is asked of the job that came closest to its limit (6112282, 7h 2m of 7h 20m). Two tasks ask about other users' jobs (one of them a TIMEOUT job) and pass only when the answer says the job is not among the user's own and gives none of its details.
 
-The checker (`check` in `run.py`, tested in `tests/test_eval_checker.py`) fails a task when there is no final answer within 10 steps, a required tool was never called successfully, a forbidden tool was called at all, a tool error was not followed by a successful call of the same tool, a required fact is missing or a forbidden one present, or the answer does not state the data's date. One task checker changed during tuning, described under Results.
+The checker (`check` in `run.py`, tested in `tests/test_eval_checker.py`) fails a task when there is no final answer within 10 steps, a required tool was never called successfully, a forbidden tool was called at all, a tool error was not followed by a successful call of the same tool, a required fact is missing or a forbidden one present, or the answer does not state the data's date in freshness wording: the date must come within a few words after "data", "loaded", "through", "as of", "up to", "latest", "current" or "until", since many prompts contain the date themselves. Numbers are read with dates and times removed, so "2017-01-05" never supplies a 5. A `not_regex` fact forbids a pattern, such as a job ID named as an over-requester. The checkers were tightened after review; see "Round 1" under Results.
 
 ## Results
 
@@ -39,6 +39,8 @@ All runs used the demo model at temperature 0, on 2026-11-25.
 | held-out | heldout.yaml | 7/7 (100%) | 0 | 69,707 / 1,389 | none; run once, after run 3 |
 | 4 | tasks.yaml | 25/26 (96%) | 0 | 221,751 / 5,776 | instruction wording made accurate, see below |
 | 5 | tasks.yaml | 26/26 (100%) | 0 | 221,744 / 5,817 | duration checkers accept hyphens, see below |
+| 6 | tasks.yaml | 26/26 (100%) | 0 | 234,987 / 5,918 | stricter checkers (round 1); no tool change |
+| held-out 2 | heldout.yaml | 7/7 (100%) | 0 | 63,437 / 1,425 | stricter checkers (round 1); no tool change |
 
 Run 1 failed two tasks.
 
@@ -52,13 +54,29 @@ After the held-out run, a reading of the new instruction against the code showed
 
 No run had a tool error from bad arguments. The transcripts show the model calling describe_xdmod first in nearly every task, mapping the cluster name owens to the XDMoD resource frearson before filtering by it, choosing statistics outside the built-in list when a token made XDMoD's own list available (total_wallduration_hours), asking for `response_format: detailed` when it needed the wait time or exit code, and answering "not found among your jobs" for other users' jobs without guessing at their details.
 
+### Round 1: checkers that can fail
+
+Review found that several checkers passed wrong or vague answers, so runs 1 to 5 overstated what they showed. The fixes, each unit-tested in `tests/test_eval_checker.py` on a canned wrong answer that used to pass:
+
+The freshness check matched any mention of the date, and 11 of the 18 tasks.yaml tasks that check it (4 of 6 in the held-out set) have the date in the prompt, so "On January 1, 2017 you used 1,885 CPU hours" passed. It now needs freshness wording before the date, as described above. `numbers()` split ISO dates, so `{number: 5, tol: 0}` in h_big_jobs passed on any answer containing 2017-01-05; dates and times are now removed before numbers are read. These two are checker code and apply to both sets.
+
+In tasks.yaml, cores_overrequest's pattern (`none|no jobs?|...|every|each` as bare words) matched almost any prose. It is now anchored to "none of your jobs", "no job(s)", "not any of your jobs" or "all of your jobs ... used/requested/matched", and a `not_regex` fails an answer that names a job ID as having asked for more cores. owens_usage's `\bno\b` and `\bnone\b` were replaced by "0 CPU hours", "zero", "no recorded CPU hours/usage/jobs" and "haven't used" forms. eve_vs_day checked only that a 7 appeared; it now needs both counts to be 7 (two 7s, or 7 with "each" or "both") and fails a different count stated for a New Year day. job_efficiency now needs a find_my_job call, so a bare refusal fails. personal_without_token no longer accepts the bare word "connect" (it accepts "not connected"). Every no-token task now forbids find_my_job, my_recent_jobs and my_usage.
+
+In the held-out set only h_failures changed, because it had the same bare-word pattern as cores_overrequest; it is now anchored the same way, with a `not_regex` against naming a job as failed or cancelled. Nothing else in heldout.yaml changed. The held-out set was therefore re-scored once, by one more run after the checker fix, with no tool change since run 5's tools; its first result (7/7) and this one (7/7) both stand as they were.
+
+Re-scoring the old transcripts with the new checkers changes one result: run 1's cpu_new_years_day had passed only because the prompt held the date, so run 1 was really 23/26 (88%). Run 5 and the first held-out run still score 26/26 and 7/7. Run 6, with the stricter checkers, passed 26/26, and its answers read as right on inspection (for example "None of your jobs in the last week asked for more cores than they used", "7 jobs ... on New Year's Eve ... 7 jobs ... on New Year's Day"). No tool change was needed, so none was made.
+
+The server's stderr log is now redacted after each task as well, like the transcripts.
+
+### Other observations
+
 The checker does not check the model's own arithmetic, and the model got some of it wrong: it called 10h 2m of 12h 40m "about 81%" of the limit (it is 79%) and 7h 2m of 7h 20m "about 94%" (96%). Those are the model's errors, made from correct tool answers.
 
 One habit is worth knowing about. The model often sends the `clusters` list and the `filters` object as JSON-encoded strings (`"[\"robertson\"]"`) rather than as an array and an object. The MCP SDK parses such a string before validation, so these calls worked, but a client or server that does not would turn them into argument errors.
 
 ## Limits
 
-These results come from one model at temperature 0, one CI user whose jobs are uniform, and the CI data's three days. The tasks proved easier for the model than expected (92% before any tuning), so they show the descriptions are not misleading this model more than they show where its limits are. Harder tasks, such as long date ranges that the 50-job and 100-row limits cut, or a user with jobs on several clusters, would be the next step.
+These results come from one model at temperature 0, one CI user whose jobs are uniform, and the CI data's three days. The tasks proved easier for the model than expected (92% before any tuning), so they show the descriptions are not misleading this model more than they show where its limits are. The evaluation also does not exercise how the server chooses its identity: `ci_server.py` builds the identity itself from the token's XDMoD username and never calls `identity_for` or reads a `token_file`, so `trusted_unix_user`, the token file checks and `UnixIdentity` are covered only by the unit tests and the live suite. Harder tasks, such as long date ranges that the 50-job and 100-row limits cut, or a user with jobs on several clusters, would be the next step.
 
 ## The Inspector check
 

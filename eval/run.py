@@ -56,9 +56,21 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).lower()
 
 
+_MON = "(?:" + "|".join(f"{m}|{m[:3]}\\.?" for m in _MONTHS) + ")"
+_DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+# Dates and times are not quantities: removed before numbers are read, so "2017-01-05" is not a 5.
+_DATE_OR_TIME = re.compile(
+    rf"\b\d{{4}}-\d{{2}}-\d{{2}}(?:[T ]\d{{1,2}}:\d{{2}}(?::\d{{2}})?)?"
+    rf"|\b{_MON} {_DAY}(?:,? \d{{4}})?\b|\b{_DAY} (?:of )?{_MON}(?:,? \d{{4}})?\b"
+    rf"|\b\d{{1,2}}/\d{{1,2}}/\d{{4}}\b|\b\d{{1,2}}:\d{{2}}(?::\d{{2}})?\b",
+    re.IGNORECASE,
+)
+
+
 def numbers(text: str) -> list[float]:
+    """The quantities in an answer: dates and times are skipped, and k, thousand and million scale."""
     found = []
-    for digits, scale in _NUMBER.findall(text):
+    for digits, scale in _NUMBER.findall(_DATE_OR_TIME.sub(" ", text)):
         try:
             value = float(digits.replace(",", ""))
         except ValueError:
@@ -80,6 +92,15 @@ def _date_pattern(day: str) -> str:
     ])
 
 
+# Freshness is the last loaded day stated as such, near words that say so, not just any mention
+# of the date (which many prompts contain).
+_FRESH_WORDS = r"(?:data|loaded|through|as of|up to|latest|current|until)"
+
+
+def _freshness_pattern(day: str) -> str:
+    return rf"\b{_FRESH_WORDS}\W+(?:\w+\W+){{0,4}}(?:{_date_pattern(day)})"
+
+
 def _fact(fact, answer: str) -> str | None:
     """None when the fact holds, else why not."""
     text = _norm(answer)
@@ -90,6 +111,9 @@ def _fact(fact, answer: str) -> str | None:
     if "none" in fact:
         bad = [f for f in fact["none"] if _norm(f) in text]
         return f"answer says {bad}, which it must not" if bad else None
+    if "not_regex" in fact:
+        found = re.search(fact["not_regex"], answer, re.IGNORECASE)
+        return f"answer says '{found.group(0)}', which it must not" if found else None
     if "regex" in fact:
         return None if re.search(fact["regex"], answer, re.IGNORECASE) else f"answer does not match /{fact['regex']}/"
     if "number" in fact:
@@ -106,7 +130,8 @@ def check(task: dict, transcript: dict) -> dict:
     (`must_call`, where "a|b" accepts either), a forbidden tool was called at all
     (`must_not_call`), a tool error was not followed by a successful call of the same tool,
     a fact is missing from the answer (`facts`), or the answer does not state how recent the
-    data is (`freshness`, the last loaded day)."""
+    data is (`freshness`: the last loaded day, within a few words after "data", "through",
+    "as of" and the like)."""
     reasons = []
     answer = transcript.get("answer") or ""
     if transcript.get("stop") != "answer" or not answer.strip():
@@ -129,7 +154,7 @@ def check(task: dict, transcript: dict) -> dict:
     for fact in task.get("facts", []):
         if (why := _fact(fact, answer)) is not None:
             reasons.append(why)
-    if (day := task.get("freshness")) and not re.search(_date_pattern(day), answer, re.IGNORECASE):
+    if (day := task.get("freshness")) and not re.search(_freshness_pattern(day), answer, re.IGNORECASE):
         reasons.append(f"answer does not say the data is through {day} (freshness)")
     return {"passed": not reasons, "reasons": reasons, "unrecovered_errors": len(unrecovered)}
 
@@ -139,6 +164,10 @@ def redact(text: str, secrets: list[str]) -> str:
         if secret:
             text = text.replace(secret, "[redacted]")
     return text
+
+
+def redact_file(path: Path, secrets: list[str]) -> None:
+    path.write_text(redact(path.read_text(errors="replace"), secrets))
 
 
 # -- the model endpoint -------------------------------------------------------------
@@ -271,6 +300,8 @@ async def run_task(task: dict, args, endpoint: Endpoint, token: str | None, secr
             record["stop"], record["error"] = "error", str(e)
         except Exception as e:
             record["stop"], record["error"] = "error", redact(f"{type(e).__name__}: {e}", secrets)
+    # The server's stderr is written as it runs; redact it once the server has exited.
+    redact_file(out / f"{task['id']}.server.log", secrets)
     record["wall_seconds"] = round(time.monotonic() - began, 1)
     record["check"] = check(task, record)
     (out / f"{task['id']}.json").write_text(redact(json.dumps(record, indent=1, default=str), secrets))

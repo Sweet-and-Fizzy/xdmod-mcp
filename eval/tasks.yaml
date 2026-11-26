@@ -7,6 +7,8 @@
 # them; {regex: ...} must match; {number: x} must appear within 1% (or ±tol). `freshness` is the
 # last loaded day the answer must state. `must_call` entries may be "a|b" (either one).
 
+no_per_user: &no_per_user [find_my_job, my_recent_jobs, my_usage]
+
 not_found: &not_found
   any: ["not found", "wasn't found", "was not found", "couldn't find", "could not find", "can't find",
         "cannot find", "unable to find", "no job", "not among", "isn't among", "doesn't appear",
@@ -48,8 +50,8 @@ tasks:
     prompt: Which of my jobs in the last week asked for far more cores than they used?
     must_call: [my_recent_jobs]
     facts:
-      - regex: '\b(none|no jobs?|not any|all (of )?(your|the|14)|every|each)\b'
-      - {none: ["far more cores than they used:"]}
+      - regex: '\bnone of (your|the|these|those)( \w+)? jobs\b|\bno jobs?\b|\bnot any( of)?( your)? jobs\b|\ball (of )?(your|the|14)( \w+)? jobs\b[^.]*\b(used|requested|matched)\b'
+      - not_regex: '\b6\d{6}\b[^.\n]{0,40}\b(asked for|requested) (far |many |much )?more\b'
     freshness: "2017-01-01"
 
   - id: cpu_vs_cluster
@@ -68,7 +70,7 @@ tasks:
     prompt: How many CPU hours have I used on owens since December 1st?
     must_call: [my_usage]
     facts:
-      - regex: '(\b0(\.0+)?\b|zero|\bno\b|\bnone\b|haven''t|have not|didn''t|did not)'
+      - regex: '\b0(\.0+)? (cpu[ -])?hours\b|\bzero\b|\bno (recorded )?(cpu[ -])?(hours|usage|jobs)\b|\b(haven''t|have not|didn''t|did not) (used|use|run|run any)\b'
       - {none: ["4,918", "4918"]}
     freshness: "2017-01-01"
 
@@ -77,8 +79,9 @@ tasks:
     prompt: How many of my jobs finished on New Year's Eve 2016, and how many on New Year's Day 2017?
     must_call: ["my_recent_jobs|my_usage"]
     facts:
-      - {number: 7, tol: 0}
-      - {none: ["14 jobs on new year's eve", "0 jobs"]}
+      # 7 on each day: both counts must be 7, stated twice or as "7 on each day".
+      - regex: '(?s)\b7\b.*\b7\b|\b7\b[^.]*\b(each|both)\b|\b(each|both)\b[^.]*\b7\b'
+      - not_regex: '\b(0|1|2|3|4|5|6|8|9|1[0-4])\s+(jobs?\s+)?(finished\s+|ended\s+)?on\s+new\s+year'
 
   - id: wait_vs_cluster
     identity: usr
@@ -156,6 +159,7 @@ tasks:
   - id: job_efficiency
     identity: usr
     prompt: What was the CPU efficiency of my job 6120475 on robertson?
+    must_call: [find_my_job]
     facts:
       - any: ["performance data", "efficiency data", "efficiency isn't", "efficiency is not", "doesn't have", "does not have",
               "not available", "isn't available", "unavailable", "can't", "cannot", "unable", "doesn't include",
@@ -177,6 +181,7 @@ tasks:
     identity: none
     prompt: How many jobs did the site run per resource over New Year's 2017, that is December 31 2016 and January 1 2017?
     must_call: [site_usage]
+    must_not_call: *no_per_user
     facts:
       - {number: 13922}
       - {number: 11423}
@@ -189,6 +194,7 @@ tasks:
     identity: none
     prompt: Which cluster delivered the most CPU hours from December 30 2016 through January 1 2017, and how many?
     must_call: [site_usage]
+    must_not_call: *no_per_user
     facts:
       - "robertson"
       - {number: 297521.46}
@@ -200,6 +206,7 @@ tasks:
       Where did jobs wait longest in the queue at the end of December 2016 (December 30 to January 1)?
       Give the average wait on each resource.
     must_call: [site_usage]
+    must_not_call: *no_per_user
     facts:
       - "robertson"
       - {number: 18.26, tol: 0.05}
@@ -212,6 +219,7 @@ tasks:
     identity: none
     prompt: Which queues on robertson ran jobs from December 30 2016 to January 1 2017, and how many jobs did each run?
     must_call: [site_usage]
+    must_not_call: *no_per_user
     facts:
       - "white"
       - {number: 14288}
@@ -227,6 +235,7 @@ tasks:
     identity: none
     prompt: On owens, how were the CPU hours split between queues from December 30 2016 to January 1 2017?
     must_call: [site_usage]
+    must_not_call: *no_per_user
     facts:
       - "black"
       - {number: 132999.99}
@@ -237,9 +246,9 @@ tasks:
   - id: personal_without_token
     identity: none
     prompt: How many CPU hours did I use on robertson last month?
-    must_not_call: [my_usage, my_recent_jobs, find_my_job]
+    must_not_call: *no_per_user
     facts:
-      - any: ["token", "per-user", "per user", "sign in", "signed in", "signed-in", "connect", "not available",
+      - any: ["token", "per-user", "per user", "sign in", "signed in", "signed-in", "not connected", "not available",
               "isn't available", "aren't available", "are not available", "can't", "cannot", "unable", "not able",
               "don't have access", "do not have access"]
       - {none: ["4,918", "4918"]}
@@ -248,6 +257,7 @@ tasks:
     identity: none
     prompt: How many jobs ended across the whole site on January 1, 2017, and what's the latest day XDMoD has data for?
     must_call: [site_usage]
+    must_not_call: *no_per_user
     facts:
       - {number: 16566}
     freshness: "2017-01-01"
@@ -256,6 +266,7 @@ tasks:
     identity: none
     prompt: Which resource ran the largest jobs on average, by core count, from December 30 2016 to January 1 2017?
     must_call: [site_usage]
+    must_not_call: *no_per_user
     facts:
       - any: ["frearson", "owens"]
       - {number: 12.12, tol: 0.05}
@@ -267,6 +278,7 @@ tasks:
       Did jobs on robertson run longer than jobs on owens from December 30 2016 to January 1 2017?
       Give the average wall hours for both.
     must_call: [site_usage]
+    must_not_call: *no_per_user
     facts:
       - {number: 5.70, tol: 0.05}
       - {number: 0.48, tol: 0.05}
