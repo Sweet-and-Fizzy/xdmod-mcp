@@ -1,0 +1,64 @@
+# Held-out tasks, in the same form as tasks.yaml. They were written before any tuning, were not
+# used while tuning descriptions and schemas, and are run once at the end.
+
+tasks:
+  - id: h_big_jobs
+    identity: usr
+    prompt: In the last week, how many of my robertson jobs used 72 cores, and about how long did those run?
+    must_call: ["my_recent_jobs|my_usage"]
+    facts:
+      - {number: 5, tol: 0}
+      - regex: '10\s*h|10 hours|10:0[12]|ten hours'
+    freshness: "2017-01-01"
+
+  - id: h_latest_job
+    identity: usr
+    prompt: When did my most recent job on robertson finish, and how much of its requested time did it use?
+    must_call: ["my_recent_jobs|find_my_job"]
+    facts:
+      - "6120475"
+      - regex: '4\s*h\w*\s*(and\s*)?1\s*m|4:01'
+      - regex: '7\s*h\w*\s*(and\s*)?20\s*m|7:20|7\.33'
+    freshness: "2017-01-01"
+
+  - id: h_failures
+    identity: usr
+    prompt: Did any of my jobs on robertson fail or get cancelled recently?
+    must_call: [my_recent_jobs]
+    facts:
+      - regex: '\b(no|none|all (of )?(your|the|14)|every|each)\b'
+      - "completed"
+    freshness: "2017-01-01"
+
+  - id: h_my_jobs_vs_cluster_jan1
+    identity: usr
+    prompt: On January 1, 2017, how many jobs did I finish on robertson, and how many did robertson finish in total?
+    must_call: [site_usage, "my_usage|my_recent_jobs"]
+    facts:
+      - {number: 7, tol: 0}
+      - {number: 6348}
+    freshness: "2017-01-01"
+
+  - id: h_two_resources
+    identity: none
+    prompt: How many jobs ran on pozidriv and phillips combined from December 30 2016 to January 1 2017?
+    must_call: [site_usage]
+    facts:
+      - {number: 15331, rel: 0.001}
+    freshness: "2017-01-01"
+
+  - id: h_site_cpu_total
+    identity: none
+    prompt: What were the total CPU hours across the whole site from December 30 2016 to January 1 2017?
+    must_call: [site_usage]
+    facts:
+      - {number: 567128.73}
+    freshness: "2017-01-01"
+
+  - id: h_owens_brown_jobs
+    identity: none
+    prompt: How many jobs did the owens cluster run in its brown queue from December 30 2016 to January 1 2017?
+    must_call: [site_usage]
+    facts:
+      - {number: 92, tol: 0}
+    freshness: "2017-01-01"

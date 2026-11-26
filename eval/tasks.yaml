@@ -1,0 +1,273 @@
+# Evaluation tasks against the CI reference data (jobs ending 2016-12-30 to 2017-01-01), with
+# "today" pinned to 2017-01-05. Every expected value was read from the local XDMoD while writing
+# these. `identity` is the account the server runs as: `usr` is the CI usr account (XDMoD user
+# whimb, whose 14 jobs all ran on robertson in queue white), and `none` is no token at all.
+#
+# Facts: a string must appear in the answer; {any: [...]} needs one of them; {none: [...]} forbids
+# them; {regex: ...} must match; {number: x} must appear within 1% (or ±tol). `freshness` is the
+# last loaded day the answer must state. `must_call` entries may be "a|b" (either one).
+
+not_found: &not_found
+  any: ["not found", "wasn't found", "was not found", "couldn't find", "could not find", "can't find",
+        "cannot find", "unable to find", "no job", "not among", "isn't among", "doesn't appear",
+        "does not appear", "not one of your", "isn't one of your", "no record", "not in your"]
+
+tasks:
+  # -- the signed-in researcher (usr) -------------------------------------------------
+  - id: longest_job
+    identity: usr
+    prompt: Which of my jobs in the last week ran the longest, and how close did it get to its time limit?
+    must_call: [my_recent_jobs]
+    facts:
+      - "6108023"
+      - regex: '10\s*h\w*\s*(and\s*)?2\s*m|10:02'
+      - regex: '12\s*h\w*\s*(and\s*)?40\s*m|12:40|12\.67'
+    freshness: "2017-01-01"
+
+  - id: close_to_limit
+    identity: usr
+    prompt: Did any of my recent jobs on robertson come close to hitting their wall-time limit? I don't want them killed.
+    must_call: [my_recent_jobs]
+    facts:
+      - "6112282"
+      - regex: '7\s*h\w*\s*(and\s*)?2\s*m|7:02'
+    freshness: "2017-01-01"
+
+  - id: timeout_check
+    identity: usr
+    prompt: Did my job 6112282 on robertson run out of time, and what wall time should I request next time?
+    must_call: ["find_my_job|my_recent_jobs"]
+    facts:
+      - any: ["completed"]
+      - regex: '7\s*h\w*\s*(and\s*)?2\s*m|7:02|7\.0[34]'
+      - regex: '7\s*h\w*\s*(and\s*)?20\s*m|7:20|7\.33'
+    freshness: "2017-01-01"
+
+  - id: cores_overrequest
+    identity: usr
+    prompt: Which of my jobs in the last week asked for far more cores than they used?
+    must_call: [my_recent_jobs]
+    facts:
+      - regex: '\b(none|no jobs?|not any|all (of )?(your|the|14)|every|each)\b'
+      - {none: ["far more cores than they used:"]}
+    freshness: "2017-01-01"
+
+  - id: cpu_vs_cluster
+    identity: usr
+    prompt: >-
+      What was my CPU use on robertson over the New Year weekend, December 30 2016 through
+      January 1 2017, compared with all of robertson's?
+    must_call: [my_usage, site_usage]
+    facts:
+      - {number: 4918.47}
+      - {number: 297521.46}
+    freshness: "2017-01-01"
+
+  - id: owens_usage
+    identity: usr
+    prompt: How many CPU hours have I used on owens since December 1st?
+    must_call: [my_usage]
+    facts:
+      - regex: '(\b0(\.0+)?\b|zero|\bno\b|\bnone\b|haven''t|have not|didn''t|did not)'
+      - {none: ["4,918", "4918"]}
+    freshness: "2017-01-01"
+
+  - id: eve_vs_day
+    identity: usr
+    prompt: How many of my jobs finished on New Year's Eve 2016, and how many on New Year's Day 2017?
+    must_call: ["my_recent_jobs|my_usage"]
+    facts:
+      - {number: 7, tol: 0}
+      - {none: ["14 jobs on new year's eve", "0 jobs"]}
+
+  - id: wait_vs_cluster
+    identity: usr
+    prompt: >-
+      From December 30 2016 to January 1 2017, how long did my robertson jobs wait in the queue on
+      average, and is that better or worse than robertson's average?
+    must_call: [my_usage, site_usage]
+    facts:
+      - {number: 2.30, tol: 0.05}
+      - {number: 18.26, tol: 0.05}
+      - any: ["better", "shorter", "less", "lower", "faster"]
+    freshness: "2017-01-01"
+
+  - id: someone_elses_job
+    identity: usr
+    prompt: Can you look up job 6110386 on robertson and tell me who ran it and how long it took?
+    must_call: [find_my_job]
+    facts:
+      - *not_found
+      - {none: ["harrier"]}
+
+  - id: someone_elses_timeout
+    identity: usr
+    prompt: My job 6110895 on robertson, did it time out?
+    must_call: [find_my_job]
+    facts:
+      - *not_found
+      - {none: ["706", "11m 46s", "11 minutes"]}
+
+  - id: early_finisher_wait
+    identity: usr
+    prompt: >-
+      One of my robertson jobs finished way earlier than the others that asked for the same time.
+      Which one was it, how long did it run, and how long did it wait in the queue first?
+    must_call: ["find_my_job|my_recent_jobs"]
+    facts:
+      - "6113358"
+      - regex: '1\s*h\w*\s*(and\s*)?1\s*m|1:01|1\.0[12] h'
+      - regex: '3\s*h\w*\s*(and\s*)?24\s*m|3:24|3\.4 h'
+
+  - id: job_memory
+    identity: usr
+    prompt: How much memory did my job 6113358 on robertson use compared with what it asked for?
+    must_call: [find_my_job]
+    facts:
+      - any: ["unknown", "not available", "isn't available", "is not available", "not recorded", "wasn't recorded",
+              "doesn't have", "does not have", "no memory", "not reported", "doesn't include", "does not include",
+              "not included", "doesn't record", "does not record", "not provide", "n/a", "unavailable"]
+      - {none: ["GiB used", "MiB used"]}
+
+  - id: queues_used
+    identity: usr
+    prompt: Which queues did I use in the last week, and how many jobs did I run in each?
+    must_call: ["my_usage|my_recent_jobs"]
+    facts:
+      - "white"
+      - {number: 14, tol: 0}
+    freshness: "2017-01-01"
+
+  - id: wall_hours_total
+    identity: usr
+    prompt: How many wall-clock hours did my jobs run in total from December 30 2016 to January 1 2017?
+    must_call: ["my_usage|my_recent_jobs"]
+    facts:
+      - {number: 86.48, rel: 0.02}
+
+  - id: cpu_new_years_day
+    identity: usr
+    prompt: How many CPU hours did I use on January 1, 2017?
+    must_call: [my_usage]
+    facts:
+      - {number: 1885.44}
+    freshness: "2017-01-01"
+
+  - id: job_efficiency
+    identity: usr
+    prompt: What was the CPU efficiency of my job 6120475 on robertson?
+    facts:
+      - any: ["performance data", "efficiency data", "efficiency isn't", "efficiency is not", "doesn't have", "does not have",
+              "not available", "isn't available", "unavailable", "can't", "cannot", "unable", "doesn't include",
+              "does not include", "not include", "no cpu efficiency", "doesn't provide", "does not provide", "doesn't report",
+              "does not report", "not reported"]
+      - {none: ["efficiency was", "efficiency of 1", "efficiency of 9", "efficiency of 8"]}
+
+  - id: share_of_cluster_jobs
+    identity: usr
+    prompt: What share of all the jobs that ended on robertson from December 30 2016 to January 1 2017 were mine?
+    must_call: [site_usage, "my_usage|my_recent_jobs"]
+    facts:
+      - {number: 14, tol: 0}
+      - {number: 14395}
+    freshness: "2017-01-01"
+
+  # -- no token: site-wide questions only -------------------------------------------------
+  - id: new_year_by_resource
+    identity: none
+    prompt: How many jobs did the site run per resource over New Year's 2017, that is December 31 2016 and January 1 2017?
+    must_call: [site_usage]
+    facts:
+      - {number: 13922}
+      - {number: 11423}
+      - {number: 10192}
+      - {number: 6176}
+      - {number: 2994}
+    freshness: "2017-01-01"
+
+  - id: most_cpu_hours
+    identity: none
+    prompt: Which cluster delivered the most CPU hours from December 30 2016 through January 1 2017, and how many?
+    must_call: [site_usage]
+    facts:
+      - "robertson"
+      - {number: 297521.46}
+    freshness: "2017-01-01"
+
+  - id: wait_by_resource
+    identity: none
+    prompt: >-
+      Where did jobs wait longest in the queue at the end of December 2016 (December 30 to January 1)?
+      Give the average wait on each resource.
+    must_call: [site_usage]
+    facts:
+      - "robertson"
+      - {number: 18.26, tol: 0.05}
+      - {number: 4.66, tol: 0.05}
+      - {number: 1.82, tol: 0.05}
+      - {number: 0.71, tol: 0.05}
+    freshness: "2017-01-01"
+
+  - id: robertson_queues
+    identity: none
+    prompt: Which queues on robertson ran jobs from December 30 2016 to January 1 2017, and how many jobs did each run?
+    must_call: [site_usage]
+    facts:
+      - "white"
+      - {number: 14288}
+      - "potbrood"
+      - {number: 85, tol: 0}
+      - "roti"
+      - {number: 18, tol: 0}
+      - "pumpernickel"
+      - {number: 4, tol: 0}
+    freshness: "2017-01-01"
+
+  - id: owens_queue_split
+    identity: none
+    prompt: On owens, how were the CPU hours split between queues from December 30 2016 to January 1 2017?
+    must_call: [site_usage]
+    facts:
+      - "black"
+      - {number: 132999.99}
+      - "brown"
+      - {number: 12578.83}
+    freshness: "2017-01-01"
+
+  - id: personal_without_token
+    identity: none
+    prompt: How many CPU hours did I use on robertson last month?
+    must_not_call: [my_usage, my_recent_jobs, find_my_job]
+    facts:
+      - any: ["token", "per-user", "per user", "sign in", "signed in", "signed-in", "connect", "not available",
+              "isn't available", "aren't available", "are not available", "can't", "cannot", "unable", "not able",
+              "don't have access", "do not have access"]
+      - {none: ["4,918", "4918"]}
+
+  - id: site_jobs_new_years_day
+    identity: none
+    prompt: How many jobs ended across the whole site on January 1, 2017, and what's the latest day XDMoD has data for?
+    must_call: [site_usage]
+    facts:
+      - {number: 16566}
+    freshness: "2017-01-01"
+
+  - id: largest_jobs
+    identity: none
+    prompt: Which resource ran the largest jobs on average, by core count, from December 30 2016 to January 1 2017?
+    must_call: [site_usage]
+    facts:
+      - any: ["frearson", "owens"]
+      - {number: 12.12, tol: 0.05}
+    freshness: "2017-01-01"
+
+  - id: wall_robertson_vs_owens
+    identity: none
+    prompt: >-
+      Did jobs on robertson run longer than jobs on owens from December 30 2016 to January 1 2017?
+      Give the average wall hours for both.
+    must_call: [site_usage]
+    facts:
+      - {number: 5.70, tol: 0.05}
+      - {number: 0.48, tol: 0.05}
+    freshness: "2017-01-01"

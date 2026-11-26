@@ -1,0 +1,11 @@
+# The local test XDMoD loaded with its CI reference data. No token_file: a token, when
+# there is one, comes from XDMOD_MCP_TOKEN in the server's environment.
+[site]
+url = "https://localhost:9007"
+name = "CI XDMoD"
+trusted_unix_user = true
+cache_dir = "eval/out/cache"
+
+[site.clusters]
+owens = "frearson"
+robertson = "robertson"
