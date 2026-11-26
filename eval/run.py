@@ -9,16 +9,19 @@ lets it call tools until it answers or reaches the step limit. Each task is then
 
 The model key is read from --key-file at start and is sent only in the Authorization header of
 requests to the model endpoint. A task that runs as the CI `usr` account gets a fresh XDMoD API
-token, minted the way the live tests mint theirs, which reaches the server only through
-XDMOD_MCP_TOKEN in its environment. Both are redacted from everything written or printed.
+token, minted the way the live tests mint theirs, which reaches the server only through a pipe
+it inherits (--token-fd), never its environment or command line. Both are redacted from
+everything written or printed.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import importlib.util
 import json
+import os
 import re
 import sys
 import time
@@ -249,17 +252,54 @@ def _strip_thinking(text: str | None) -> str:
     return re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
 
 
+@contextlib.contextmanager
+def _token_pipe(token: str | None):
+    """Yield the read end of a pipe holding the token, or None, and make the SDK's stdio client
+    pass that descriptor to the server it spawns. The SDK has no option for extra descriptors,
+    so its private process-creation helper is wrapped for the duration, and a renamed helper
+    fails here rather than silently dropping the token."""
+    if token is None:
+        yield None
+        return
+    import anyio
+    import mcp.client.stdio as stdio
+
+    if not hasattr(stdio, "_create_platform_compatible_process"):
+        raise RuntimeError("this mcp SDK version has no _create_platform_compatible_process; update _token_pipe")
+    r, w = os.pipe()
+    try:
+        os.write(w, (token + "\n").encode())
+    finally:
+        os.close(w)
+    original = stdio._create_platform_compatible_process
+
+    async def spawn(command, args, env=None, errlog=sys.stderr, cwd=None):
+        return await anyio.open_process([command, *args], env=env, stderr=errlog, cwd=cwd,
+                                        start_new_session=True, pass_fds=(r,))
+
+    stdio._create_platform_compatible_process = spawn
+    try:
+        yield r
+    finally:
+        stdio._create_platform_compatible_process = original
+        os.close(r)
+
+
 async def run_task(task: dict, args, endpoint: Endpoint, token: str | None, secrets: list[str], out: Path) -> dict:
+    with _token_pipe(token if task["identity"] == "usr" else None) as token_fd:
+        return await _run_task(task, args, endpoint, token_fd, secrets, out)
+
+
+async def _run_task(task: dict, args, endpoint: Endpoint, token_fd: int | None, secrets: list[str], out: Path) -> dict:
     from mcp import ClientSession
     from mcp.client.stdio import StdioServerParameters, stdio_client
 
-    env = {"TZ": "UTC"}
-    if task["identity"] == "usr":
-        env["XDMOD_MCP_TOKEN"] = token
     server_args = [str(HERE / "ci_server.py"), "--config", str(args.config), "--today", TODAY]
     if args.insecure:
         server_args.append("--insecure")
-    params = StdioServerParameters(command=sys.executable, args=server_args, env=env, cwd=str(REPO))
+    if token_fd is not None:
+        server_args += ["--token-fd", str(token_fd)]
+    params = StdioServerParameters(command=sys.executable, args=server_args, env={"TZ": "UTC"}, cwd=str(REPO))
 
     record = {"task": task["id"], "identity": task["identity"], "model": endpoint.model, "prompt": task["prompt"],
               "messages": [], "tool_calls": [], "answer": None, "stop": None, "error": None,

@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import os
 import pwd
+import select
 import stat
-from collections.abc import MutableMapping
+import time
 from pathlib import Path
 from typing import Protocol
 
@@ -66,14 +67,45 @@ def identity_for(site: Site, token: str | None, token_reason: str = "") -> Ident
 
 
 _MAX_TOKEN_BYTES = 4096
-TOKEN_ENV = "XDMOD_MCP_TOKEN"
+TOKEN_FD_TIMEOUT = 5.0
 
 
-def token_from_environment(environ: MutableMapping[str, str]) -> str | None:
-    """The token the host that launches the server passed in the environment. It is removed
-    from `environ` so nothing the process starts later inherits it; None when unset or blank."""
-    value = environ.pop(TOKEN_ENV, "").strip()
-    return value or None
+def read_token_fd(fd: int, timeout: float = TOKEN_FD_TIMEOUT) -> tuple[str | None, str]:
+    """Read the token the launching host wrote into an inherited pipe, and close the pipe.
+    Return (token, "") or (None, reason). The token never appears in a reason.
+
+    A pipe keeps the token out of the process's environment and command line, both of
+    which other processes of the same user can read from /proc for as long as it runs.
+    The host writes the token and closes its end; this reads to end of file, bounded in
+    size and time, so a host that never closes cannot hang the start."""
+    try:
+        st = os.fstat(fd)
+    except OSError:
+        return None, f"the token file descriptor {fd} is not open"
+    try:
+        if not stat.S_ISFIFO(st.st_mode):
+            return None, f"the token file descriptor {fd} is not a pipe"
+        os.set_blocking(fd, False)
+        raw = b""
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([fd], [], [], left)[0]:
+                return None, f"the host did not finish writing the token to file descriptor {fd}"
+            chunk = os.read(fd, _MAX_TOKEN_BYTES + 1)
+            if not chunk:
+                break
+            raw += chunk
+            if len(raw) > _MAX_TOKEN_BYTES:
+                return None, f"the token on file descriptor {fd} is too large to be a token"
+    except OSError:
+        return None, f"the token file descriptor {fd} could not be read"
+    finally:
+        os.close(fd)
+    token = raw.decode("utf-8", errors="replace").strip()
+    if not token:
+        return None, f"no token was written to file descriptor {fd}"
+    return token, ""
 
 
 def read_token(path: Path | None) -> tuple[str | None, str]:

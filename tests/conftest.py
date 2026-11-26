@@ -207,7 +207,7 @@ class CliEnv:
         self.config = str(config)
         self._monkeypatch = monkeypatch
 
-    def capture_serve(self):
+    def capture_serve(self, *extra: str):
         """Run `serve` with the server and Client stubbed; return what the Client was built with."""
         from types import SimpleNamespace
         from mcp.server.mcpserver import MCPServer
@@ -216,7 +216,7 @@ class CliEnv:
         real = cli.Client
         self._monkeypatch.setattr(cli, "Client", lambda url, token, **k: setattr(seen, "token", token) or real(url, token, **k))
         self._monkeypatch.setattr(MCPServer, "run", lambda self, *a, **k: None)
-        assert cli.main(["serve", "--config", self.config]) == 0
+        assert cli.main(["serve", "--config", self.config, *extra]) == 0
         return seen
 
 

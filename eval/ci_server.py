@@ -8,13 +8,12 @@ operating system account, because the evaluation's OS account has no jobs in XDM
 token sees exactly one Jobs username, so the launcher reads it from XDMoD and refuses a token
 that sees more or fewer.
 
-The token comes only from XDMOD_MCP_TOKEN, which is removed from the environment at once, as
-`serve` does. Logs go to standard error, and nothing here prints the token.
+The token comes only from the pipe named by --token-fd, as `serve --token-fd` reads it.
+Logs go to standard error, and nothing here prints the token.
 """
 
 import argparse
 import logging
-import os
 import sys
 from datetime import date
 from pathlib import Path
@@ -22,7 +21,7 @@ from pathlib import Path
 from xdmod_mcp.cache import DiskCache, namespace_for
 from xdmod_mcp.client import Client
 from xdmod_mcp.config import load_site
-from xdmod_mcp.identity import FixedIdentity, NoIdentity, token_from_environment
+from xdmod_mcp.identity import FixedIdentity, NoIdentity, read_token_fd
 from xdmod_mcp.server import build_server
 
 log = logging.getLogger("xdmod_mcp.eval")
@@ -33,11 +32,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--insecure", action="store_true")
     parser.add_argument("--today", type=date.fromisoformat, default=date(2017, 1, 5))
+    parser.add_argument("--token-fd", type=int)
     args = parser.parse_args(argv)
 
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING, format="%(levelname)s %(message)s")
     site = load_site(args.config)
-    token = token_from_environment(os.environ)
+    token = None
+    if args.token_fd is not None:
+        token, reason = read_token_fd(args.token_fd)
+        if token is None:
+            log.error("%s", reason)
+            return 1
     client = Client(site.url, token, verify=not args.insecure)
     if token is None:
         identity = NoIdentity("no XDMoD token is connected")

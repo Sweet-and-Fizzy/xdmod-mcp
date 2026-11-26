@@ -43,9 +43,9 @@ With `--expect-user NAME` it also checks whose token it is. XDMoD will not say, 
 
 The per-user tools appear only when the site config has `trusted_unix_user = true` and the server finds a token. The user is the operating system account the server runs as; it never comes from tool arguments. Set `trusted_unix_user` only in a config file that only root can write, since it decides whose data an answer shows.
 
-A host that launches the server can pass the token in the `XDMOD_MCP_TOKEN` environment variable instead. The server reads it once at start and removes it from its environment, and it wins over `token_file` when it is set and not blank.
+A host that launches the server and holds the token in memory passes it with `serve --token-fd N`. The host opens a pipe, gives the child its read end as descriptor `N` (3 is usual, since standard input and output carry MCP), writes the token and a newline, and closes its end. The server reads to end of file within five seconds, closes the descriptor, and refuses to start if the descriptor is not a pipe, is empty or holds more than 4 KiB. `token_file` is then ignored. The server never reads a token from its environment or its command line: other processes of the same user can read both from `/proc` for as long as it runs, even after a variable is removed.
 
-Otherwise the token is read from `token_file`, which should sit under the user's home with mode 600. A file readable by group or others is refused. A token is sent only in the `Authorization` header, never in a URL.
+Without `--token-fd`, the token is read from `token_file`, which should sit under the user's home with mode 600. A file readable by group or others is refused. A token is sent only in the `Authorization` header, never in a URL.
 
 Without a token or without `trusted_unix_user`, the server still runs and the per-user tools are left out.
 
@@ -66,7 +66,7 @@ With no token, the statistics, realms and group-bys come from a built-in list, b
 
 ## Checking with the MCP Inspector
 
-`scripts/inspect.sh site.toml [serve options]` runs the MCP Inspector's command line (`npx @modelcontextprotocol/inspector --cli`, which needs Node) against `xdmod-mcp serve --config site.toml`. It asks for `tools/list` and makes one `tools/call` of `describe_xdmod`, and exits non-zero if the server does not start, a request fails, or the call returns a tool error. Options after the site file go to `serve`, such as `--insecure` for a test site. The server reads its token, if any, from the site file's `token_file`; the script does not pass `XDMOD_MCP_TOKEN`, since the Inspector would need it on its command line. `scripts/inspect.sh eval/site.toml --insecure` checks the local test XDMoD.
+`scripts/inspect.sh site.toml [serve options]` runs the MCP Inspector's command line (`npx @modelcontextprotocol/inspector --cli`, which needs Node) against `xdmod-mcp serve --config site.toml`. It asks for `tools/list` and makes one `tools/call` of `describe_xdmod`, and exits non-zero if the server does not start, a request fails, or the call returns a tool error. Options after the site file go to `serve`, such as `--insecure` for a test site. The server reads its token, if any, from the site file's `token_file`; the Inspector cannot pass a token pipe. `scripts/inspect.sh eval/site.toml --insecure` checks the local test XDMoD.
 
 ## Evaluation
 

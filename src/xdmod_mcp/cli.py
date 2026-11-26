@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -16,7 +15,7 @@ from pathlib import Path
 from xdmod_mcp.cache import DiskCache, namespace_for
 from xdmod_mcp.client import Client, XdmodError
 from xdmod_mcp.config import ConfigError, load_site
-from xdmod_mcp.identity import TOKEN_ENV, identity_for, read_token, token_from_environment
+from xdmod_mcp.identity import identity_for, read_token, read_token_fd
 from xdmod_mcp.server import build_server
 
 log = logging.getLogger("xdmod_mcp")
@@ -28,6 +27,7 @@ def _parser() -> argparse.ArgumentParser:
     serve = commands.add_parser("serve", help="run the MCP server over stdio")
     serve.add_argument("--config", required=True, type=Path)
     serve.add_argument("--insecure", action="store_true", help="do not verify the XDMoD TLS certificate (self-signed test sites)")
+    serve.add_argument("--token-fd", metavar="N", type=int, help="read the token from inherited pipe N (written and closed by the host) instead of token_file")
     check = commands.add_parser("check-token", help="read a token from standard input and test it against XDMoD")
     check.add_argument("--config", required=True, type=Path)
     check.add_argument("--expect-user", metavar="NAME", type=_nonblank, help="also check that the token's XDMoD account has this username")
@@ -41,13 +41,18 @@ def _nonblank(value: str) -> str:
     return value
 
 
-def _serve(config: Path, insecure: bool) -> int:
+def _serve(config: Path, insecure: bool, token_fd: int | None = None) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(levelname)s %(message)s")
     site = load_site(config)
-    token, reason = token_from_environment(os.environ), ""
-    if token is None:
-        token, file_reason = read_token(site.token_file)
-        reason = f"{TOKEN_ENV} is not set and {file_reason}"
+    if token_fd is not None:
+        # The host asked to hand over a token, so failing to get one is its bug, not a reason
+        # to serve without one.
+        token, reason = read_token_fd(token_fd)
+        if token is None:
+            print(f"xdmod-mcp: {reason}", file=sys.stderr)
+            return 1
+    else:
+        token, reason = read_token(site.token_file)
     if token is None:
         log.info("running without a token: %s", reason)
     if insecure:
@@ -94,7 +99,7 @@ def main(argv: list[str] | None = None, stdin: str | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         if args.command == "serve":
-            return _serve(args.config, args.insecure)
+            return _serve(args.config, args.insecure, args.token_fd)
         return _check_token(args.config, stdin, args.insecure, args.expect_user)
     except ConfigError as e:
         print(f"xdmod-mcp: {e}", file=sys.stderr if args.command == "serve" else sys.stdout)

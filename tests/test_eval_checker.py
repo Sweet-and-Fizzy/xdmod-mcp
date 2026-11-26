@@ -304,3 +304,27 @@ def test_freshness_stated_passes(answer):
 def test_a_may_count_is_kept():
     assert run.numbers("the 2 may differ") == [2]
     assert run.numbers("ended 1 May 2017 or 3 January") == []
+
+
+def test_token_pipe_reaches_the_spawned_server_and_only_through_the_pipe():
+    import os
+    import sys
+
+    import anyio
+    import mcp.client.stdio as stdio
+
+    reader = ("import os, sys; fd = int(sys.argv[1]); data = os.read(fd, 100); "
+              "print(data.decode().strip(), 'XDMOD_MCP_TOKEN' in os.environ)")
+
+    async def spawn_and_read(fd):
+        process = await stdio._create_platform_compatible_process(sys.executable, ["-c", reader, str(fd)], env=dict(os.environ))
+        out = await process.stdout.receive()
+        await process.wait()
+        return out.decode().split()
+
+    original = stdio._create_platform_compatible_process
+    with run._token_pipe("7.pipetoken") as fd:
+        assert anyio.run(spawn_and_read, fd) == ["7.pipetoken", "False"]
+    assert stdio._create_platform_compatible_process is original
+    with pytest.raises(OSError):
+        os.fstat(fd)

@@ -6,7 +6,7 @@ import pytest
 from xdmod_mcp import cli
 from xdmod_mcp.client import Client
 from xdmod_mcp.cli import main
-from xdmod_mcp.identity import token_from_environment
+from xdmod_mcp.identity import read_token_fd
 
 
 def test_check_token_reports_ok_and_never_echoes_the_token(cli_env, capsys):
@@ -63,28 +63,90 @@ def test_serve_carries_the_token_file_reason_to_the_user_and_prints_nothing(cli_
     assert capsys.readouterr().out == ""
 
 
-def test_token_from_environment_is_popped_and_stripped():
-    env = {"XDMOD_MCP_TOKEN": " 7.s \n", "OTHER": "x"}
-    assert token_from_environment(env) == "7.s" and "XDMOD_MCP_TOKEN" not in env
+def _pipe_with(data: bytes, close: bool = True) -> tuple[int, int]:
+    r, w = os.pipe()
+    os.write(w, data)
+    if close:
+        os.close(w)
+    return r, w
 
 
-def test_a_blank_environment_token_is_unset_but_still_removed():
-    env = {"XDMOD_MCP_TOKEN": "  "}
-    assert token_from_environment(env) is None and env == {}
+def _is_closed(fd: int) -> bool:
+    try:
+        os.fstat(fd)
+    except OSError:
+        return True
+    return False
 
 
-def test_serve_prefers_the_environment_token(cli_env, monkeypatch, capsys):
+def test_read_token_fd_reads_strips_and_closes_the_pipe():
+    r, _ = _pipe_with(b" 7.s \n")
+    assert read_token_fd(r) == ("7.s", "")
+    assert _is_closed(r)
+
+
+def test_an_empty_token_pipe_is_an_error_and_is_closed():
+    r, _ = _pipe_with(b"  \n")
+    token, reason = read_token_fd(r)
+    assert token is None and "no token" in reason and _is_closed(r)
+
+
+def test_an_oversized_token_pipe_is_refused():
+    r, _ = _pipe_with(b"7." + b"x" * 5000)
+    token, reason = read_token_fd(r)
+    assert token is None and "too large" in reason and "xxxx" not in reason and _is_closed(r)
+
+
+def test_a_token_fd_that_is_a_regular_file_is_refused(tmp_path):
+    f = tmp_path / "t"; f.write_text("7.secret\n")
+    fd = os.open(f, os.O_RDONLY)
+    token, reason = read_token_fd(fd)
+    assert token is None and "not a pipe" in reason and "secret" not in reason and _is_closed(fd)
+
+
+def test_a_token_fd_that_is_not_open_is_an_error():
+    r, _ = _pipe_with(b"")
+    os.close(r)
+    token, reason = read_token_fd(r)
+    assert token is None and f"descriptor {r} is not open" in reason
+
+
+def test_a_token_pipe_whose_writer_never_finishes_times_out():
+    r, w = _pipe_with(b"7.part", close=False)
+    try:
+        token, reason = read_token_fd(r, timeout=0.2)
+        assert token is None and "did not finish" in reason and "part" not in reason and _is_closed(r)
+    finally:
+        os.close(w)
+
+
+def test_serve_reads_the_token_from_the_fd_over_the_token_file(cli_env, capsys):
+    r, _ = _pipe_with(b"7.frompipe\n")
+    seen = cli_env.capture_serve("--token-fd", str(r))
+    assert seen.token == "7.frompipe" and _is_closed(r)
+    out = capsys.readouterr()
+    assert "frompipe" not in out.out + out.err
+
+
+def test_serve_refuses_to_start_when_the_token_fd_gives_no_token(cli_env, capsys):
+    from mcp.server.mcpserver import MCPServer
+
+    r, _ = _pipe_with(b"")
+    cli_env._monkeypatch.setattr(MCPServer, "run", lambda self, *a, **k: pytest.fail("served without the token"))
+    assert main(["serve", "--config", cli_env.config, "--token-fd", str(r)]) == 1
+    assert "no token" in capsys.readouterr().err
+
+
+def test_serve_ignores_a_token_in_its_environment(cli_env, monkeypatch):
     monkeypatch.setenv("XDMOD_MCP_TOKEN", "7.fromenv")
-    seen = cli_env.capture_serve()
-    assert seen.token == "7.fromenv" and "XDMOD_MCP_TOKEN" not in os.environ
-    assert "fromenv" not in capsys.readouterr().err
+    monkeypatch.setenv("XDMOD_API_TOKEN", "7.fromenv")
+    assert cli_env.capture_serve().token is None
 
 
-def test_serve_without_any_token_names_the_sources_tried(cli_env, monkeypatch, caplog):
-    monkeypatch.delenv("XDMOD_MCP_TOKEN", raising=False)
+def test_serve_without_any_token_names_the_source_tried(cli_env, caplog):
     caplog.set_level("INFO")
     assert cli_env.capture_serve().token is None
-    assert "XDMOD_MCP_TOKEN is not set and no token file is configured" in caplog.text
+    assert "no token file is configured" in caplog.text
 
 
 @pytest.mark.parametrize("user,code,text", [("jsmith", 0, "ok"), ("someoneelse", 3, "do not include someoneelse")])

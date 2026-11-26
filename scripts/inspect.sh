@@ -4,9 +4,8 @@
 #   scripts/inspect.sh SITE_TOML [serve options, such as --insecure]
 #
 # Exits non-zero when the server fails to start, a request fails, or a result is a tool error.
-# The server reads a token, if any, from the site file's token_file. This script does not pass
-# XDMOD_MCP_TOKEN, because the Inspector would need it on its command line, where other local
-# users can read it. Without a token only describe_xdmod and site_usage are listed.
+# The server reads a token, if any, from the site file's token_file; the Inspector cannot pass
+# a token pipe (--token-fd). Without a token only describe_xdmod and site_usage are listed.
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then

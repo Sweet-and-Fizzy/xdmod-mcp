@@ -1,5 +1,5 @@
 # The local test XDMoD loaded with its CI reference data. No token_file: a token, when
-# there is one, comes from XDMOD_MCP_TOKEN in the server's environment.
+# there is one, reaches the server through an inherited pipe (--token-fd).
 [site]
 url = "https://localhost:9007"
 name = "CI XDMoD"
