@@ -4,15 +4,23 @@ xdmod-mcp is an MCP server that gives an AI assistant tools for a site's Open XD
 
 ## Install
 
+Install it on a host where users run as their own cluster account: the Open OnDemand host, where ood-agent starts it, or a login node, where Claude Code or another assistant that starts MCP servers itself can use it. Answers about a user's own jobs trust the Unix account the server runs as, so that is the only kind of host where `trusted_unix_user` should be on. Don't install it on the XDMoD server for per-user use; a server there cannot tell who is asking.
+
+It needs Python 3.11 or newer. On RHEL and Rocky 8 and 9 the system Python is older, so use the AppStream package and give the server its own virtualenv, as root:
+
 ```
-pip install -e .
+dnf install python3.11
+python3.11 -m venv /opt/xdmod-mcp
+/opt/xdmod-mcp/bin/pip install /path/to/xdmod-mcp
 ```
 
-Python 3.11 or newer. Add `.[test]` to also install the test dependencies.
+The command is then `/opt/xdmod-mcp/bin/xdmod-mcp`. Put the site file below at `/etc/xdmod-mcp/site.toml`, owned by root and readable by users. The package keeps its own settings there rather than in OnDemand's configuration, so a site without OnDemand configures it the same way.
+
+For development, `pip install -e '.[test]'` in a checkout, and add `eval` for the evaluation.
 
 ## Site configuration
 
-One TOML file with a `[site]` table.
+One TOML file with a `[site]` table. `url` is the site's XDMoD address, the same host as `OOD_XDMOD_HOST` at a site that has turned on OnDemand's XDMoD widgets.
 
 ```toml
 [site]
