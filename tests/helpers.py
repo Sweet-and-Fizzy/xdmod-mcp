@@ -33,25 +33,37 @@ def recorder(seen: list, text: str, code: int = 200) -> httpx.MockTransport:
     return httpx.MockTransport(handler)
 
 
-# -- driving a FastMCP server in-process through its public API ---------------
+# -- driving an MCPServer in-process through the public mcp.Client -----------
+# `mode` picks the protocol era the client speaks: "legacy" (initialize handshake)
+# or "auto" (the current stateless spec, falling back to legacy).
 
-def tool_names(server) -> set[str]:
-    return {t.name for t in asyncio.run(server.list_tools())}
+def _run(server, mode: str, action):
+    from mcp import Client
 
+    async def go():
+        async with Client(server, mode=mode) as client:
+            return await action(client)
 
-def tool_schema(server, name: str) -> dict:
-    return next(t.inputSchema for t in asyncio.run(server.list_tools()) if t.name == name)
-
-
-def call_raw(server, name: str, **arguments):
-    from mcp.types import CallToolRequest, CallToolRequestParams
-
-    handler = server._mcp_server.request_handlers[CallToolRequest]
-    request = CallToolRequest(method="tools/call", params=CallToolRequestParams(name=name, arguments=arguments))
-    return asyncio.run(handler(request)).root
+    return asyncio.run(go())
 
 
-def call(server, name: str, **arguments) -> str:
-    result = call_raw(server, name, **arguments)
-    assert not result.isError, result.content[0].text
+def list_tools(server, mode: str = "legacy"):
+    return _run(server, mode, lambda c: c.list_tools()).tools
+
+
+def tool_names(server, mode: str = "legacy") -> set[str]:
+    return {t.name for t in list_tools(server, mode)}
+
+
+def tool_schema(server, name: str, mode: str = "legacy") -> dict:
+    return next(t.input_schema for t in list_tools(server, mode) if t.name == name)
+
+
+def call_raw(server, name: str, mode: str = "legacy", **arguments):
+    return _run(server, mode, lambda c: c.call_tool(name, arguments))
+
+
+def call(server, name: str, mode: str = "legacy", **arguments) -> str:
+    result = call_raw(server, name, mode, **arguments)
+    assert not result.is_error, result.content[0].text
     return result.content[0].text

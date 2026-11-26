@@ -9,7 +9,7 @@ description = "MCP server giving AI assistants tools for a site's Open XDMoD ins
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
-dependencies = ["httpx", "mcp>=1.26,<2"]
+dependencies = ["httpx", "mcp>=2.3,<3"]
 
 [project.optional-dependencies]
 test = ["pytest", "requests"]

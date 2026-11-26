@@ -40,7 +40,7 @@ def test_check_token_insecure_turns_verification_off_and_warns(cli_env, capsys, 
 
 
 def test_serve_carries_the_token_file_reason_to_the_user_and_prints_nothing(cli_env, tmp_path, capsys, monkeypatch):
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
     from helpers import call
 
     token_file = tmp_path / "token"; token_file.write_text("7.secret\n"); token_file.chmod(0o644)
@@ -52,7 +52,7 @@ def test_serve_carries_the_token_file_reason_to_the_user_and_prints_nothing(cli_
     built = []
     real_build = cli.build_server
     monkeypatch.setattr(cli, "build_server", lambda *a, **k: built.append(real_build(*a, **k)) or built[-1])
-    monkeypatch.setattr(FastMCP, "run", lambda self, *a, **k: None)
+    monkeypatch.setattr(MCPServer, "run", lambda self, *a, **k: None)
     assert main(["serve", "--config", str(config)]) == 0
     text = call(built[0], "describe_xdmod")
     assert "readable by others" in text and "secret" not in text

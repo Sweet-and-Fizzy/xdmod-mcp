@@ -12,9 +12,10 @@ import functools
 from datetime import date, datetime
 from typing import Callable
 
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
+from xdmod_mcp import __version__
 from xdmod_mcp.cache import DiskCache
 from xdmod_mcp.catalog import Catalog, freshness, load_catalog
 from xdmod_mcp.client import Client, XdmodError
@@ -104,11 +105,21 @@ def _usage_text(answer: UsageAnswer, names: Callable[[str], str]) -> str:
     return "\n".join(lines)
 
 
+SERVER_INSTRUCTIONS = (
+    "Call describe_xdmod first: it lists what can be asked and how recent each cluster's data is. "
+    "The per-user tools (find_my_job, my_recent_jobs, my_usage) answer only about the signed-in user "
+    "and exist only when the site connected a token. "
+    "The job tools need a cluster that describe_xdmod lists. "
+    "Every answer should state how recent XDMoD's data is, and a job that finished in the last day "
+    "may not be loaded yet."
+)
+
+
 def build_server(
     site: Site, client: Client, identity: Identity, cache: DiskCache,
     today: Callable[[], date] = date.today,
-) -> FastMCP:
-    server = FastMCP(f"xdmod-{site.name}")
+) -> MCPServer:
+    server = MCPServer(name=f"xdmod-{site.name}", version=__version__, instructions=SERVER_INSTRUCTIONS)
     resources = Resources(site, client)
 
     def resource_names() -> Callable[[str], str]:

@@ -1,6 +1,6 @@
 from datetime import date
 
-from helpers import call, call_raw, tool_names, tool_schema
+from helpers import call, call_raw, list_tools, tool_names, tool_schema
 from xdmod_mcp.identity import FixedIdentity, NoIdentity
 from xdmod_mcp.server import build_server
 
@@ -44,12 +44,12 @@ def test_find_my_job_states_its_freshness(server_env):
 
 def test_find_my_job_rejects_a_bad_date_as_a_tool_error(server_env):
     result = call_raw(user_server(server_env), "find_my_job", cluster="owens", job_id="1", started_at="yesterday")
-    assert result.isError and "started_at" in result.content[0].text
+    assert result.is_error and "started_at" in result.content[0].text
 
 
 def test_unknown_cluster_is_a_tool_error(server_env):
     result = call_raw(user_server(server_env), "my_recent_jobs", cluster="nowhere")
-    assert result.isError and "unknown cluster 'nowhere'" in result.content[0].text
+    assert result.is_error and "unknown cluster 'nowhere'" in result.content[0].text
 
 
 def test_my_recent_jobs_states_freshness(server_env):
@@ -74,13 +74,13 @@ def test_my_usage_defaults_to_every_cluster(server_env):
 def test_an_ambiguous_name_is_a_tool_error_with_candidates(server_env):
     result = call_raw(build_server(*server_env.args()), "site_usage", realm="Jobs", statistic="job_count",
                       group_by="person", start="2017-01-01", end="2017-01-01", filters={"person": "smith"})
-    assert result.isError and "Smith, A" in result.content[0].text and "Smith, B" in result.content[0].text
+    assert result.is_error and "Smith, A" in result.content[0].text and "Smith, B" in result.content[0].text
 
 
 def test_a_bad_date_is_a_tool_error(server_env):
     result = call_raw(build_server(*server_env.args()), "site_usage", realm="Jobs", statistic="job_count",
                       group_by="resource", start="2016/12/01", end="2016-12-31")
-    assert result.isError and "YYYY-MM-DD" in result.content[0].text
+    assert result.is_error and "YYYY-MM-DD" in result.content[0].text
 
 
 def test_the_token_never_appears_in_answers(server_env):
@@ -114,6 +114,5 @@ def test_a_date_only_submitted_at_finds_the_job(server_env):
 
 def test_find_my_job_asks_for_a_time_with_an_offset(server_env):
     server = user_server(server_env)
-    import asyncio
-    tool = next(t for t in asyncio.run(server.list_tools()) if t.name == "find_my_job")
+    tool = next(t for t in list_tools(server) if t.name == "find_my_job")
     assert "offset" in tool.description

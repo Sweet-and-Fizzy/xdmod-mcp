@@ -9,6 +9,7 @@ with the token removed and never include request URLs.
 from __future__ import annotations
 
 import json
+import threading
 from datetime import date
 
 import httpx
@@ -53,6 +54,8 @@ class Client:
         self._transport = transport
         self._timeout = timeout
         self._verify = verify
+        self._public: Client | None = None
+        self._public_lock = threading.Lock()
         self._http = httpx.Client(
             base_url=self._base_url, transport=transport, timeout=httpx.Timeout(timeout, connect=10), verify=verify
         )
@@ -63,7 +66,12 @@ class Client:
 
     @property
     def public(self) -> Client:
-        return Client(self._base_url, None, self._transport, self._timeout, self._verify)
+        # One shared client, created once: httpx.Client is thread-safe for requests,
+        # and tools run concurrently in threads.
+        with self._public_lock:
+            if self._public is None:
+                self._public = Client(self._base_url, None, self._transport, self._timeout, self._verify)
+            return self._public
 
     # -- requests -----------------------------------------------------------
 
