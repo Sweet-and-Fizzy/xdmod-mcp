@@ -33,6 +33,8 @@ owens = "frearson"
 
 `xdmod-mcp check-token --config site.toml` reads a token from standard input, makes one small request, and prints `ok` or the reason XDMoD gave. It never prints the token. It accepts `--insecure` with the same meaning.
 
+With `--expect-user NAME` it also checks whose token it is. XDMoD will not say, so the check reads the Jobs `username` values the token is allowed to see: a user's own token sees only that account's username, and a PI or staff token sees its group's or center's. It prints `ok` and exits 0 when `NAME` is among them, and exits 3 with a message when it is not or when the account has no usernames. A token that does not work still prints the reason and exits 1. A host that launches the server can use this when a user connects a token, to warn that it belongs to someone else.
+
 ## Tools
 
 `describe_xdmod` lists what can be asked and how recent each cluster's data is. `site_usage` gives site-wide usage and works without a token. `find_my_job`, `my_recent_jobs` and `my_usage` answer for the signed-in user only.
@@ -41,7 +43,9 @@ owens = "frearson"
 
 The per-user tools appear only when the site config has `trusted_unix_user = true` and the server finds a token. The user is the operating system account the server runs as; it never comes from tool arguments. Set `trusted_unix_user` only in a config file that only root can write, since it decides whose data an answer shows.
 
-The token is read from `token_file`, which should sit under the user's home with mode 600. A file readable by group or others is refused. A token is sent only in the `Authorization` header, never in a URL.
+A host that launches the server can pass the token in the `XDMOD_MCP_TOKEN` environment variable instead. The server reads it once at start and removes it from its environment, and it wins over `token_file` when it is set and not blank.
+
+Otherwise the token is read from `token_file`, which should sit under the user's home with mode 600. A file readable by group or others is refused. A token is sent only in the `Authorization` header, never in a URL.
 
 Without a token or without `trusted_unix_user`, the server still runs and the per-user tools are left out.
 

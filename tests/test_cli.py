@@ -1,8 +1,12 @@
+import os
+
 import httpx
+import pytest
 
 from xdmod_mcp import cli
 from xdmod_mcp.client import Client
 from xdmod_mcp.cli import main
+from xdmod_mcp.identity import token_from_environment
 
 
 def test_check_token_reports_ok_and_never_echoes_the_token(cli_env, capsys):
@@ -57,3 +61,46 @@ def test_serve_carries_the_token_file_reason_to_the_user_and_prints_nothing(cli_
     text = call(built[0], "describe_xdmod")
     assert "readable by others" in text and "secret" not in text
     assert capsys.readouterr().out == ""
+
+
+def test_token_from_environment_is_popped_and_stripped():
+    env = {"XDMOD_MCP_TOKEN": " 7.s \n", "OTHER": "x"}
+    assert token_from_environment(env) == "7.s" and "XDMOD_MCP_TOKEN" not in env
+
+
+def test_a_blank_environment_token_is_unset_but_still_removed():
+    env = {"XDMOD_MCP_TOKEN": "  "}
+    assert token_from_environment(env) is None and env == {}
+
+
+def test_serve_prefers_the_environment_token(cli_env, monkeypatch, capsys):
+    monkeypatch.setenv("XDMOD_MCP_TOKEN", "7.fromenv")
+    seen = cli_env.capture_serve()
+    assert seen.token == "7.fromenv" and "XDMOD_MCP_TOKEN" not in os.environ
+    assert "fromenv" not in capsys.readouterr().err
+
+
+def test_serve_without_any_token_names_the_sources_tried(cli_env, monkeypatch, caplog):
+    monkeypatch.delenv("XDMOD_MCP_TOKEN", raising=False)
+    caplog.set_level("INFO")
+    assert cli_env.capture_serve().token is None
+    assert "XDMOD_MCP_TOKEN is not set and no token file is configured" in caplog.text
+
+
+@pytest.mark.parametrize("user,code,text", [("jsmith", 0, "ok"), ("someoneelse", 3, "do not include someoneelse")])
+def test_check_token_expect_user(cli_env, capsys, user, code, text):
+    assert main(["check-token", "--config", cli_env.config, "--expect-user", user], stdin="7.s\n") == code
+    assert text in capsys.readouterr().out
+
+
+def test_check_token_with_no_usernames_says_so(cli_env_no_usernames, capsys):
+    assert main(["check-token", "--config", cli_env_no_usernames.config, "--expect-user", "jsmith"], stdin="7.s\n") == 3
+    assert "no usernames" in capsys.readouterr().out
+
+
+def test_check_token_expect_user_with_a_bad_token_is_still_an_error(cli_env, capsys, monkeypatch):
+    real = Client
+    rejected = httpx.MockTransport(lambda r: httpx.Response(401, json={"message": "bad"}))
+    monkeypatch.setattr(cli, "Client", lambda url, token, **k: real(url, token, transport=rejected))
+    assert main(["check-token", "--config", cli_env.config, "--expect-user", "jsmith"], stdin="7.s\n") == 1
+    assert "revoked" in capsys.readouterr().out

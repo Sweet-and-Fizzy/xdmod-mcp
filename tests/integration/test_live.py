@@ -40,6 +40,13 @@ def test_check_token_on_real_xdmod(live):
     assert live.check_token(live.usr_token()) == 0 and live.check_token("1.nope") == 1
 
 
+def test_check_token_expect_user_on_real_xdmod(live):
+    token, username, _ = live.usr_user()
+    other = next(n for n in live._usernames() if n != username)
+    assert live.check_token(token, expect_user=username) == 0
+    assert live.check_token(token, expect_user=other) == 3
+
+
 def _job_count(text: str) -> float:
     """The job_count of the first row, read by its label ("job_count: 14")."""
     m = re.search(r"\bjob_count: ([\d,]+(?:\.\d+)?)", text)

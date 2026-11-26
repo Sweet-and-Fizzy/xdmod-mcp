@@ -131,6 +131,8 @@ def serve_xdmod(request: httpx.Request) -> httpx.Response:
     if params.get("operation") == "get_dimension":
         if params.get("dimension_id") == "person":
             return httpx.Response(200, text=json.dumps({"data": PEOPLE}))
+        if params.get("dimension_id") == "username":
+            return httpx.Response(200, text=json.dumps({"data": [{"id": "5", "name": "jsmith"}]}))
         return httpx.Response(200, text=fixture("get_dimension_resource.json"))
     if params.get("operation") == "get_dw_descripter":
         return httpx.Response(200, text=fixture("get_dw_descripter.json"))
@@ -201,8 +203,21 @@ def server_env_many_jobs(tmp_path) -> ManyJobsServerEnv:
 
 
 class CliEnv:
-    def __init__(self, config: Path):
+    def __init__(self, config: Path, monkeypatch=None):
         self.config = str(config)
+        self._monkeypatch = monkeypatch
+
+    def capture_serve(self):
+        """Run `serve` with the server and Client stubbed; return what the Client was built with."""
+        from types import SimpleNamespace
+        from mcp.server.mcpserver import MCPServer
+
+        seen = SimpleNamespace(token="unset")
+        real = cli.Client
+        self._monkeypatch.setattr(cli, "Client", lambda url, token, **k: setattr(seen, "token", token) or real(url, token, **k))
+        self._monkeypatch.setattr(MCPServer, "run", lambda self, *a, **k: None)
+        assert cli.main(["serve", "--config", self.config]) == 0
+        return seen
 
 
 @pytest.fixture
@@ -211,7 +226,23 @@ def cli_env(tmp_path, monkeypatch) -> CliEnv:
     config.write_text(fixture_text("site.toml"))
     real = cli.Client
     monkeypatch.setattr(cli, "Client", lambda *a, **k: real(*a, **k, transport=httpx.MockTransport(serve_xdmod)))
-    return CliEnv(config)
+    return CliEnv(config, monkeypatch)
+
+
+@pytest.fixture
+def cli_env_no_usernames(tmp_path, monkeypatch) -> CliEnv:
+    """An XDMoD whose Jobs username dimension is empty for the token, as it is for a `mgr` account."""
+    config = tmp_path / "site.toml"
+    config.write_text(fixture_text("site.toml"))
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("dimension_id") == "username":
+            return httpx.Response(200, text=json.dumps({"data": []}))
+        return serve_xdmod(request)
+
+    real = cli.Client
+    monkeypatch.setattr(cli, "Client", lambda *a, **k: real(*a, **k, transport=httpx.MockTransport(serve)))
+    return CliEnv(config, monkeypatch)
 
 
 class SlowServerEnv(ServerEnv):

@@ -82,13 +82,14 @@ class Live:
             pytest.fail("the usr account has no jobs on robertson in the CI data")
         return token, username, rows
 
-    def check_token(self, token: str) -> int:
+    def check_token(self, token: str, expect_user: str | None = None) -> int:
         config = self.tmp_path / "site.toml"
         config.write_text(
             f'[site]\nurl = "{self.url}"\nname = "CI XDMoD"\ncache_dir = "{self.tmp_path / "cache"}"\n'
             '[site.clusters]\nowens = "frearson"\n'
         )
-        return cli.main(["check-token", "--config", str(config), "--insecure"], stdin=token + "\n")
+        extra = ["--expect-user", expect_user] if expect_user else []
+        return cli.main(["check-token", "--config", str(config), "--insecure", *extra], stdin=token + "\n")
 
     # -- choosing users and jobs from real data -----------------------------
 

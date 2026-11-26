@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -15,7 +16,7 @@ from pathlib import Path
 from xdmod_mcp.cache import DiskCache, namespace_for
 from xdmod_mcp.client import Client, XdmodError
 from xdmod_mcp.config import ConfigError, load_site
-from xdmod_mcp.identity import identity_for, read_token
+from xdmod_mcp.identity import TOKEN_ENV, identity_for, read_token, token_from_environment
 from xdmod_mcp.server import build_server
 
 log = logging.getLogger("xdmod_mcp")
@@ -29,6 +30,7 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--insecure", action="store_true", help="do not verify the XDMoD TLS certificate (self-signed test sites)")
     check = commands.add_parser("check-token", help="read a token from standard input and test it against XDMoD")
     check.add_argument("--config", required=True, type=Path)
+    check.add_argument("--expect-user", metavar="NAME", help="also check that the token's XDMoD account has this username")
     check.add_argument("--insecure", action="store_true", help="do not verify the XDMoD TLS certificate (self-signed test sites)")
     return parser
 
@@ -36,7 +38,10 @@ def _parser() -> argparse.ArgumentParser:
 def _serve(config: Path, insecure: bool) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(levelname)s %(message)s")
     site = load_site(config)
-    token, reason = read_token(site.token_file)
+    token, reason = token_from_environment(os.environ), ""
+    if token is None:
+        token, file_reason = read_token(site.token_file)
+        reason = f"{TOKEN_ENV} is not set and {file_reason}"
     if token is None:
         log.info("running without a token: %s", reason)
     if insecure:
@@ -47,7 +52,7 @@ def _serve(config: Path, insecure: bool) -> int:
     return 0
 
 
-def _check_token(config: Path, stdin: str | None, insecure: bool) -> int:
+def _check_token(config: Path, stdin: str | None, insecure: bool, expect_user: str | None = None) -> int:
     site = load_site(config)
     token = (sys.stdin.read() if stdin is None else stdin).strip()
     if not token:
@@ -56,11 +61,24 @@ def _check_token(config: Path, stdin: str | None, insecure: bool) -> int:
     if insecure:
         print("TLS certificate verification is off (--insecure)", file=sys.stderr)
     day = date.today() - timedelta(days=1)
+    client = Client(site.url, token, verify=not insecure)
     try:
-        Client(site.url, token, verify=not insecure).raw("Jobs", day, day, {}, ["Local Job Id"], 1)
+        client.raw("Jobs", day, day, {}, ["Local Job Id"], 1)
+        # A token cannot be asked whose it is. The Jobs usernames it may see are its own account's
+        # (or its group's or center's, for PI and staff tokens), so the expected user must be among them.
+        names = [str(v.get("name")) for v in client.dimension_values("Jobs", "username")] if expect_user else []
     except XdmodError as e:
         print(str(e).replace(token, "[token]"))
         return 1
+    if expect_user is None:
+        print("ok")
+        return 0
+    if not names:
+        print("ok, but the token's XDMoD account has no usernames")
+        return 3
+    if expect_user not in names:
+        print(f"ok, but the token's XDMoD usernames do not include {expect_user}")
+        return 3
     print("ok")
     return 0
 
@@ -71,7 +89,7 @@ def main(argv: list[str] | None = None, stdin: str | None = None) -> int:
     try:
         if args.command == "serve":
             return _serve(args.config, args.insecure)
-        return _check_token(args.config, stdin, args.insecure)
+        return _check_token(args.config, stdin, args.insecure, args.expect_user)
     except ConfigError as e:
         print(f"xdmod-mcp: {e}", file=sys.stderr if args.command == "serve" else sys.stdout)
         return 1

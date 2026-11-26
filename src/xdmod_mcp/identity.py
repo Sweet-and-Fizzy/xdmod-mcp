@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import pwd
 import stat
+from collections.abc import MutableMapping
 from pathlib import Path
 from typing import Protocol
 
@@ -65,6 +66,14 @@ def identity_for(site: Site, token: str | None, token_reason: str = "") -> Ident
 
 
 _MAX_TOKEN_BYTES = 4096
+TOKEN_ENV = "XDMOD_MCP_TOKEN"
+
+
+def token_from_environment(environ: MutableMapping[str, str]) -> str | None:
+    """The token the host that launches the server passed in the environment. It is removed
+    from `environ` so nothing the process starts later inherits it; None when unset or blank."""
+    value = environ.pop(TOKEN_ENV, "").strip()
+    return value or None
 
 
 def read_token(path: Path | None) -> tuple[str | None, str]:
