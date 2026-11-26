@@ -7,7 +7,7 @@ import httpx
 import mcp
 import pytest
 
-from helpers import D, SlowRawStream, body, fixture_text
+from helpers import D, SlowRawStream, body, fixture_text, recorder
 from xdmod_mcp.client import Cancelled, Client, XdmodError
 
 
@@ -109,3 +109,63 @@ def test_raw_keeps_skipping_chunk_size_lines_with_callbacks():
         "Jobs", D, D, {}, None, max_rows=50, on_row=lambda n: None, should_stop=lambda: False,
     )
     assert rows
+
+
+def _authorizations(request: httpx.Request) -> list[str]:
+    return request.headers.get_list("authorization")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_two_slow_searches_at_once_both_answer_with_their_own_token(slow_server_env, mode):
+    results = {}
+    async with mcp.Client(slow_server_env.server(), mode=mode) as c:
+
+        async def run(name, arguments):
+            results[name] = await c.call_tool(name, arguments)
+
+        started = anyio.current_time()
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(run, "my_recent_jobs", {"cluster": "owens", "days": 7})
+            tg.start_soon(run, "find_my_job", {"cluster": "owens", "job_id": "3000000"})
+        elapsed = anyio.current_time() - started
+    recent, found = results["my_recent_jobs"], results["find_my_job"]
+    assert not recent.is_error and "of your jobs on owens in the last 7 days" in recent.content[0].text
+    assert not found.is_error and "Found job 3000000" in found.content[0].text
+    # Each stream takes about three seconds, so reading them one after the other would take six.
+    assert elapsed < 5.5
+    raw = [r for r in slow_server_env.seen if r.url.path.endswith("raw-data")]
+    assert len(raw) == 2
+    assert all(_authorizations(r) == ["Bearer 7.s"] for r in raw)
+    assert all(len(_authorizations(r)) <= 1 for r in slow_server_env.seen)
+    assert all("7.s" not in str(r.url) for r in slow_server_env.seen)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_two_describe_calls_at_once_on_a_cold_cache_agree(slow_server_env, mode):
+    texts = []
+    async with mcp.Client(slow_server_env.server(), mode=mode) as c:
+
+        async def run():
+            result = await c.call_tool("describe_xdmod", {})
+            assert not result.is_error
+            texts.append(result.content[0].text)
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(run)
+            tg.start_soon(run)
+    assert len(texts) == 2 and texts[0] == texts[1] and "XDMoD at Test" in texts[0]
+    assert slow_server_env.seen
+    for request in slow_server_env.seen:
+        public = request.url.params.get("public_user") == "true"
+        assert _authorizations(request) == ([] if public else ["Bearer 7.s"])
+
+
+def test_raw_cancelled_before_it_starts_sends_nothing():
+    seen = []
+    with pytest.raises(Cancelled):
+        Client("https://x", "7.s", transport=recorder(seen, fixture_text("raw_jobs.txt"))).raw(
+            "Jobs", D, D, {}, None, max_rows=50, should_stop=lambda: True,
+        )
+    assert seen == []

@@ -159,8 +159,8 @@ class Client:
         on_row: Callable[[int], None] | None = None, should_stop: Callable[[], bool] | None = None,
     ) -> tuple[list[dict], bool]:
         """Rows and whether `max_rows` cut them short. `on_row` is told the count every 1,000 rows;
-        `should_stop` is checked between lines, and when it is true the stream is closed and
-        Cancelled is raised. A line that is slow to arrive is not interrupted."""
+        `should_stop` is checked before the request is sent and between lines; when it is true
+        Cancelled is raised (after closing the stream, once one is open). A line that is slow to arrive is not interrupted."""
         if not self._token:
             raise XdmodError("raw data needs an XDMoD token")
         params = {"realm": realm, "start_date": start.isoformat(), "end_date": end.isoformat()}
@@ -168,6 +168,9 @@ class Client:
             params["fields"] = ",".join(fields)
         params.update({f"filters[{dim}]": ",".join(ids) for dim, ids in filters.items()})
 
+        # A cancel during the steps before this one must not start a query XDMoD would keep running.
+        if should_stop is not None and should_stop():
+            raise Cancelled("the raw data read was cancelled")
         response = self._send(_RAW_DATA, params, stream=True)
         try:
             if response.status_code >= 400:

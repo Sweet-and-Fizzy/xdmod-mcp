@@ -9,9 +9,14 @@ Each answer is readable text first, with the same result as structured content t
 matches the tool's output schema (the models in answers.py). Arguments are checked
 against a strict schema, and a rejected one is explained with a value that would work.
 
-Tools are async, and their blocking XDMoD work runs in a worker thread so it never holds
+Tools are async, and every tool's blocking work runs in a worker thread so it never holds
 up the event loop. A raw-data search reports progress while it reads, when the client asked
 for progress, and stops reading when the client cancels the call.
+
+Calls therefore run in parallel threads, and a cancelled call's thread is abandoned rather
+than stopped: for describe_xdmod, site_usage and my_usage its HTTP requests and cache writes
+keep running in the background. Everything tools share (the Client and its httpx.Client, the
+public client, the DiskCache, the Resources lookup) must stay thread-safe.
 """
 
 import functools
@@ -116,7 +121,11 @@ async def _in_thread(ctx: Context, work: Callable[[Search], T]) -> T:
 
     The SDK cancels a cancelled call's handler through its anyio cancel scope. A worker thread
     cannot be interrupted, so the call is abandoned at once (nothing is sent for it) and the
-    Search is stopped, which a raw-data read notices before its next line and closes its stream.
+    Search is stopped, which a raw-data read notices before it sends its query or before its
+    next line, closing its stream. The abandoned call frees its thread-limiter slot at once,
+    but its thread stays busy until it notices the stop or its current HTTP request ends: a read
+    blocked waiting for XDMoD's next line holds a thread and a connection until that line
+    arrives or the 120-second read timeout fires.
     """
     search = Search()
     failure: Exception | None = None
