@@ -63,6 +63,14 @@ With no token, the statistics, realms and group-bys come from a built-in list, b
 | --- | --- |
 | 0.0.1 | 11.0.4 |
 
+## Checking with the MCP Inspector
+
+`scripts/inspect.sh site.toml [serve options]` runs the MCP Inspector's command line (`npx @modelcontextprotocol/inspector --cli`, which needs Node) against `xdmod-mcp serve --config site.toml`. It asks for `tools/list` and makes one `tools/call` of `describe_xdmod`, and exits non-zero if the server does not start, a request fails, or the call returns a tool error. Options after the site file go to `serve`, such as `--insecure` for a test site. The server reads its token, if any, from the site file's `token_file`; the script does not pass `XDMOD_MCP_TOKEN`, since the Inspector would need it on its command line. `scripts/inspect.sh eval/site.toml --insecure` checks the local test XDMoD.
+
+## Evaluation
+
+`eval/` holds an evaluation of the tools with a model over an OpenAI-compatible endpoint: research questions with checked answers, a held-out set, and the results. See `eval/README.md`. `pip install -e '.[eval]'` adds what it needs.
+
 ## Tests
 
 `pytest` runs the unit tests. `XDMOD_URL=https://localhost:9007 pytest -m live` runs the live tests against an XDMoD loaded with its CI reference data; without `XDMOD_URL` they are skipped.

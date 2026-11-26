@@ -219,3 +219,8 @@ def test_usage_rows_are_capped_with_a_hint(server_env, monkeypatch):
                  group_by="queue", start="2016-12-01", end="2016-12-31")
     assert len(r.structured_content["rows"]) == 100 and r.structured_content["truncated"]
     assert "filter" in r.content[0].text and "group-by" in r.content[0].text
+
+
+def test_describe_says_own_questions_cannot_be_answered_without_a_user(server_env):
+    text = call(build_server(*server_env.args(identity=NoIdentity("no XDMoD token is connected"))), "describe_xdmod")
+    assert "your own jobs or usage cannot be answered" in text

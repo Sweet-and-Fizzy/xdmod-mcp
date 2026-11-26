@@ -9,7 +9,7 @@ from xdmod_mcp.jobs import NoIdentityError, find_job, job_window, normalize_job_
 
 @pytest.fixture
 def tz(monkeypatch):
-    """Set the process time zone, as ood-agent does for tool servers."""
+    """Set the process time zone, as the host that launches tool servers does."""
     def use(name):
         monkeypatch.setenv("TZ", name)
         time.tzset()

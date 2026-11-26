@@ -361,7 +361,8 @@ def _catalog_texts(catalog: Catalog, answer: answers.Catalog, site_name: str) ->
     def render(detailed: bool) -> str:
         lines = [f"XDMoD at {site_name}."]
         if not answer.per_user:
-            lines.append(f"Per-user answers are off: {answer.per_user_reason}.")
+            lines.append(f"Per-user answers are off: {answer.per_user_reason}. Questions about your own jobs or "
+                         "usage cannot be answered here.")
         if answer.note:
             lines.append(f"Note: {answer.note}.")
         if catalog.source == "built-in":
@@ -470,11 +471,21 @@ MY_USAGE = (
 
 SERVER_INSTRUCTIONS = (
     "Call describe_xdmod first: it lists what can be asked and how recent each cluster's data is. "
-    "The per-user tools (find_my_job, my_recent_jobs, my_usage) answer only about the signed-in user "
-    "and exist only when the site connected a token. "
+    "The per-user tools (find_my_job, my_recent_jobs, my_usage) answer only about the signed-in user. "
     "The job tools need a cluster that describe_xdmod lists. "
-    "Every answer should state how recent XDMoD's data is, and a job that finished in the last day "
-    "may not be loaded yet."
+    "XDMoD loads data periodically, so a job that finished in the last day may not be loaded yet. "
+    "Every answer from these tools says how recent its data is, in a \"Data through\" line or by saying it is "
+    "unknown: when you answer with XDMoD data, tell the user that date, so they know how recent the numbers are."
+)
+
+# Without a signed-in user the per-user tools are not offered, so these instructions name none of them.
+PUBLIC_INSTRUCTIONS = (
+    "Call describe_xdmod first: it lists what can be asked and how recent each cluster's data is. "
+    "This server answers only site-wide questions, because {reason}. Questions about the user's own jobs "
+    "or usage cannot be answered here, and site-wide numbers are not the user's own, so say so instead. "
+    "XDMoD loads data periodically, so the last day or so may not be loaded yet. "
+    "Every answer from these tools says how recent its data is, in a \"Data through\" line or by saying it is "
+    "unknown: when you answer with XDMoD data, tell the user that date, so they know how recent the numbers are."
 )
 
 
@@ -682,4 +693,5 @@ def build_server(
                               annotations=READ_ONLY),
         ]
 
-    return MCPServer(name=f"xdmod-{site.name}", version=__version__, instructions=SERVER_INSTRUCTIONS, tools=tools)
+    instructions = SERVER_INSTRUCTIONS if identity.username() is not None else PUBLIC_INSTRUCTIONS.format(reason=identity.reason())
+    return MCPServer(name=f"xdmod-{site.name}", version=__version__, instructions=instructions, tools=tools)
