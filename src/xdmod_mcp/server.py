@@ -8,14 +8,21 @@ message; anything unexpected is left to surface as one.
 Each answer is readable text first, with the same result as structured content that
 matches the tool's output schema (the models in answers.py). Arguments are checked
 against a strict schema, and a rejected one is explained with a value that would work.
+
+Tools are async, and their blocking XDMoD work runs in a worker thread so it never holds
+up the event loop. A raw-data search reports progress while it reads, when the client asked
+for progress, and stops reading when the client cancels the call.
 """
 
 import functools
 import json
+import logging
+import threading
 from datetime import date, datetime, timezone
-from typing import Annotated, Any, Callable, Literal
+from typing import Annotated, Any, Callable, Literal, TypeVar
 
-from mcp.server.mcpserver import MCPServer
+import anyio
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.tools import Tool
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
@@ -33,11 +40,14 @@ from xdmod_mcp.names import Ambiguous, NoMatch
 from xdmod_mcp.resources import Resources, UnknownCluster
 from xdmod_mcp.usage import UsageAnswer, my_usage, site_usage
 
+log = logging.getLogger("xdmod_mcp.server")
+
 MAX_JOBS = 50
 MAX_USAGE_ROWS = 100
 # 25,000 tokens at about four characters a token.
 MAX_TEXT_CHARS = 100_000
 DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
+PROGRESS_INTERVAL = 1.0
 
 _EXPECTED = (XdmodError, NoIdentityError, UnknownCluster, Ambiguous, NoMatch, ValueError, ConfigError)
 
@@ -52,13 +62,77 @@ def _tool_errors(fn):
     """Turn the expected errors into tool errors carrying their message."""
 
     @functools.wraps(fn)
-    def wrapper(*args, **kwargs):
+    async def wrapper(*args, **kwargs):
         try:
-            return fn(*args, **kwargs)
+            return await fn(*args, **kwargs)
         except _EXPECTED as e:
             raise ToolError(str(e)) from None
 
     return wrapper
+
+
+# -- work in a worker thread -------------------------------------------------------
+
+T = TypeVar("T")
+
+
+class Search:
+    """What a tool's worker thread shares with its request: how far a raw-data read has got,
+    and whether the request was cancelled. The thread writes `read`; the event loop reads it."""
+
+    def __init__(self) -> None:
+        self.read: tuple[int, date, date] | None = None
+        self._stop = threading.Event()
+
+    def on_rows(self, rows: int, start: date, end: date) -> None:
+        self.read = (rows, start, end)
+
+    def should_stop(self) -> bool:
+        return self._stop.is_set()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+async def _report_progress(ctx: Context, search: Search) -> None:
+    """Report rows read at most once a second, and only when the count has grown. Without a
+    progress token from the client, the SDK sends nothing."""
+    reported = 0
+    while True:
+        await anyio.sleep(PROGRESS_INTERVAL)
+        if search.read is None or search.read[0] <= reported:
+            continue
+        reported, start, end = search.read
+        try:
+            await ctx.report_progress(reported, None, f"read {reported:,} of your jobs from XDMoD, "
+                                                      f"searching {start} to {end}")
+        except Exception:
+            log.debug("progress could not be sent; not reporting more for this call")
+            return
+
+
+async def _in_thread(ctx: Context, work: Callable[[Search], T]) -> T:
+    """Run blocking work in a worker thread, reporting its progress.
+
+    The SDK cancels a cancelled call's handler through its anyio cancel scope. A worker thread
+    cannot be interrupted, so the call is abandoned at once (nothing is sent for it) and the
+    Search is stopped, which a raw-data read notices before its next line and closes its stream.
+    """
+    search = Search()
+    failure: Exception | None = None
+    try:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(_report_progress, ctx, search)
+            try:
+                return await anyio.to_thread.run_sync(work, search, abandon_on_cancel=True)
+            except Exception as e:
+                # Raised after the task group, which would otherwise wrap it in an ExceptionGroup.
+                failure = e
+            finally:
+                tg.cancel_scope.cancel()
+    finally:
+        search.stop()
+    raise failure
 
 
 # -- strict inputs ---------------------------------------------------------------
@@ -431,37 +505,41 @@ def build_server(
         return f"{cluster}, XDMoD resource {site.clusters.get(cluster, cluster)}"
 
     @_tool_errors
-    def describe_xdmod(response_format: Format = "concise") -> Annotated[CallToolResult, answers.Catalog]:
-        catalog = load_catalog(client, cache)
-        clusters, fresh, notes = [], [], [catalog.note] if catalog.note else []
-        for cluster, resource in site.clusters.items():
-            clusters.append(answers.Cluster(name=cluster, resource=resource))
-            try:
-                fresh.append(Freshness(resource=resource, through=freshness(client, cache, resources.resource_id(cluster), today())))
-            except UnknownCluster as e:
-                fresh.append(Freshness(resource=resource, through=None))
-                notes.append(f"freshness of {cluster} is unknown: {e}")
-        if not site.clusters:
-            notes.append("data freshness is unknown because no clusters are configured")
-        model = answers.Catalog(
-            realms=[
-                answers.RealmInfo(
-                    id=r.id, name=r.name, description=r.description,
-                    statistics=[answers.Statistic(id=sid, label=label, description=r.statistic_descriptions.get(sid))
-                                for sid, label in r.statistics.items()],
-                    group_bys=[answers.GroupBy(id=d, label=label) for d, label in r.dimensions.items()],
-                )
-                for r in catalog.realms.values()
-            ],
-            source=catalog.source, clusters=clusters, freshness=fresh,
-            per_user=identity.username() is not None,
-            per_user_reason=None if identity.username() is not None else identity.reason(),
-            note="; ".join(notes),
-        )
-        return _result(model, *_catalog_texts(catalog, model, site.name), response_format)
+    async def describe_xdmod(ctx: Context, response_format: Format = "concise") -> Annotated[CallToolResult, answers.Catalog]:
+        def work(search: Search) -> CallToolResult:
+            catalog = load_catalog(client, cache)
+            clusters, fresh, notes = [], [], [catalog.note] if catalog.note else []
+            for cluster, resource in site.clusters.items():
+                clusters.append(answers.Cluster(name=cluster, resource=resource))
+                try:
+                    fresh.append(Freshness(resource=resource, through=freshness(client, cache, resources.resource_id(cluster), today())))
+                except UnknownCluster as e:
+                    fresh.append(Freshness(resource=resource, through=None))
+                    notes.append(f"freshness of {cluster} is unknown: {e}")
+            if not site.clusters:
+                notes.append("data freshness is unknown because no clusters are configured")
+            model = answers.Catalog(
+                realms=[
+                    answers.RealmInfo(
+                        id=r.id, name=r.name, description=r.description,
+                        statistics=[answers.Statistic(id=sid, label=label, description=r.statistic_descriptions.get(sid))
+                                    for sid, label in r.statistics.items()],
+                        group_bys=[answers.GroupBy(id=d, label=label) for d, label in r.dimensions.items()],
+                    )
+                    for r in catalog.realms.values()
+                ],
+                source=catalog.source, clusters=clusters, freshness=fresh,
+                per_user=identity.username() is not None,
+                per_user_reason=None if identity.username() is not None else identity.reason(),
+                note="; ".join(notes),
+            )
+            return _result(model, *_catalog_texts(catalog, model, site.name), response_format)
+
+        return await _in_thread(ctx, work)
 
     @_tool_errors
-    def site_usage_answer(
+    async def site_usage_answer(
+        ctx: Context,
         realm: Realm, statistic: Statistic, group_by: GroupBy, start: Start, end: End,
         filters: Annotated[dict[str, str] | None, Field(
             description="Optional: narrows the result. Maps a group-by ID to a name, such as {\"queue\": \"gpu\"}.",
@@ -469,14 +547,17 @@ def build_server(
         )] = None,
         response_format: Format = "concise",
     ) -> Annotated[CallToolResult, Usage]:
-        catalog = load_catalog(client, cache)
-        first, last = _day(start, "start"), _day(end, "end")
-        answer = site_usage(client, catalog, realm, statistic, group_by, first, last, filters or {}, site, today(), cache)
-        if catalog.note:
-            answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
-        usage = _usage(answer, statistic, group_by, resource_names(), "a filter, a shorter period or a different group-by")
-        heading = f"{statistic} by {group_by}, {first} to {last}, across the site:"
-        return _result(usage, *_usage_texts(usage, heading), response_format)
+        def work(search: Search) -> CallToolResult:
+            catalog = load_catalog(client, cache)
+            first, last = _day(start, "start"), _day(end, "end")
+            answer = site_usage(client, catalog, realm, statistic, group_by, first, last, filters or {}, site, today(), cache)
+            if catalog.note:
+                answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
+            usage = _usage(answer, statistic, group_by, resource_names(), "a filter, a shorter period or a different group-by")
+            heading = f"{statistic} by {group_by}, {first} to {last}, across the site:"
+            return _result(usage, *_usage_texts(usage, heading), response_format)
+
+        return await _in_thread(ctx, work)
 
     tools = [
         StrictTool.strict(describe_xdmod, title="What XDMoD can answer", description=DESCRIBE_XDMOD, annotations=READ_ONLY),
@@ -487,7 +568,8 @@ def build_server(
     if identity.username() is not None:
 
         @_tool_errors
-        def find_my_job(
+        async def find_my_job(
+            ctx: Context,
             cluster: Cluster,
             job_id: Annotated[str, Field(description="The scheduler's job ID, optionally with an array index.",
                                          examples=["2309582"])],
@@ -504,54 +586,64 @@ def build_server(
             )] = None,
             response_format: Format = "concise",
         ) -> Annotated[CallToolResult, answers.JobAnswer]:
-            found = find_job(
-                client, resources, identity, cluster, job_id, _moment(submitted_at, "submitted_at"),
-                _moment(started_at, "started_at"), wallclock_seconds, today(), site, cache,
-            )
-            job = Job.from_row(found.job) if found.job else None
-            model = answers.JobAnswer(state=found.state, job=job, freshness=job_freshness(cluster, found.fresh_through),
-                                      note=found.note)
-            headline = {
-                "found": f"Found job {job_id} on {cluster}.",
-                "not_loaded_yet": f"Job {job_id} on {cluster} is not in XDMoD yet; it may not be loaded.",
-                "not_found": f"Job {job_id} on {cluster} was not found among your jobs.",
-            }[found.state]
-            tail = [_fresh_line(f, job_label(cluster)) for f in model.freshness]
-            if model.note:
-                tail.append(f"Note: {model.note}")
-            concise = [headline] + ([_job_summary(job)] if job else []) + tail
-            detailed = [headline] + (_job_detail(job) if job else []) + tail
-            return _result(model, "\n".join(concise), "\n".join(detailed), response_format)
+            def work(search: Search) -> CallToolResult:
+                found = find_job(
+                    client, resources, identity, cluster, job_id, _moment(submitted_at, "submitted_at"),
+                    _moment(started_at, "started_at"), wallclock_seconds, today(), site, cache,
+                    on_rows=search.on_rows, should_stop=search.should_stop,
+                )
+                job = Job.from_row(found.job) if found.job else None
+                model = answers.JobAnswer(state=found.state, job=job, freshness=job_freshness(cluster, found.fresh_through),
+                                          note=found.note)
+                headline = {
+                    "found": f"Found job {job_id} on {cluster}.",
+                    "not_loaded_yet": f"Job {job_id} on {cluster} is not in XDMoD yet; it may not be loaded.",
+                    "not_found": f"Job {job_id} on {cluster} was not found among your jobs.",
+                }[found.state]
+                tail = [_fresh_line(f, job_label(cluster)) for f in model.freshness]
+                if model.note:
+                    tail.append(f"Note: {model.note}")
+                concise = [headline] + ([_job_summary(job)] if job else []) + tail
+                detailed = [headline] + (_job_detail(job) if job else []) + tail
+                return _result(model, "\n".join(concise), "\n".join(detailed), response_format)
+
+            return await _in_thread(ctx, work)
 
         @_tool_errors
-        def my_recent_jobs(
+        async def my_recent_jobs(
+            ctx: Context,
             cluster: Cluster,
             days: Annotated[int, Field(description=f"How many days back to look, from 1 to {MAX_RECENT_DAYS}.",
                                        ge=1, le=MAX_RECENT_DAYS, examples=[14])] = 14,
             response_format: Format = "concise",
         ) -> Annotated[CallToolResult, RecentJobs]:
-            rows, fresh, note = recent_jobs(client, resources, identity, cluster, days, today(), site, cache)
-            jobs = [Job.from_row(r) for r in rows]
-            notes = [note] if note else []
-            truncated = len(jobs) > MAX_JOBS
-            if truncated:
-                notes.append(f"only the newest {MAX_JOBS} of {len(jobs)} jobs are listed; ask for fewer days to see a "
-                             "shorter period, or use find_my_job for one job")
-            model = RecentJobs(jobs=jobs[:MAX_JOBS], truncated=truncated, freshness=job_freshness(cluster, fresh),
-                               note="; ".join(notes))
-            if model.jobs:
-                heading = [f"{len(model.jobs)} of your jobs on {cluster} in the last {days} days, newest first:"]
-            else:
-                heading = [f"No jobs of yours were found on {cluster} in the last {days} days."]
-            tail = [_fresh_line(f, job_label(cluster)) for f in model.freshness]
-            if model.note:
-                tail.append(f"Note: {model.note}")
-            concise = heading + [_job_summary(j) for j in model.jobs] + tail
-            detailed = heading + [line for j in model.jobs for line in _job_detail(j)] + tail
-            return _result(model, "\n".join(concise), "\n".join(detailed), response_format)
+            def work(search: Search) -> CallToolResult:
+                rows, fresh, note = recent_jobs(client, resources, identity, cluster, days, today(), site, cache,
+                                                on_rows=search.on_rows, should_stop=search.should_stop)
+                jobs = [Job.from_row(r) for r in rows]
+                notes = [note] if note else []
+                truncated = len(jobs) > MAX_JOBS
+                if truncated:
+                    notes.append(f"only the newest {MAX_JOBS} of {len(jobs)} jobs are listed; ask for fewer days to see a "
+                                 "shorter period, or use find_my_job for one job")
+                model = RecentJobs(jobs=jobs[:MAX_JOBS], truncated=truncated, freshness=job_freshness(cluster, fresh),
+                                   note="; ".join(notes))
+                if model.jobs:
+                    heading = [f"{len(model.jobs)} of your jobs on {cluster} in the last {days} days, newest first:"]
+                else:
+                    heading = [f"No jobs of yours were found on {cluster} in the last {days} days."]
+                tail = [_fresh_line(f, job_label(cluster)) for f in model.freshness]
+                if model.note:
+                    tail.append(f"Note: {model.note}")
+                concise = heading + [_job_summary(j) for j in model.jobs] + tail
+                detailed = heading + [line for j in model.jobs for line in _job_detail(j)] + tail
+                return _result(model, "\n".join(concise), "\n".join(detailed), response_format)
+
+            return await _in_thread(ctx, work)
 
         @_tool_errors
-        def my_usage_answer(
+        async def my_usage_answer(
+            ctx: Context,
             realm: Realm, statistic: Statistic, group_by: GroupBy, start: Start, end: End,
             clusters: Annotated[list[ClusterName] | None, Field(
                 description="Optional: the clusters to report, each a name from describe_xdmod; defaults to all.",
@@ -559,17 +651,20 @@ def build_server(
             )] = None,
             response_format: Format = "concise",
         ) -> Annotated[CallToolResult, Usage]:
-            catalog = load_catalog(client, cache)
-            first, last = _day(start, "start"), _day(end, "end")
-            answer = my_usage(
-                client, catalog, resources, identity, list(site.clusters) if clusters is None else list(clusters),
-                realm, statistic, group_by, first, last, today(), cache,
-            )
-            if catalog.note:
-                answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
-            usage = _usage(answer, statistic, group_by, resource_names(), "fewer clusters, a shorter period or a different group-by")
-            heading = f"Your {statistic} by {group_by}, {first} to {last}:"
-            return _result(usage, *_usage_texts(usage, heading), response_format)
+            def work(search: Search) -> CallToolResult:
+                catalog = load_catalog(client, cache)
+                first, last = _day(start, "start"), _day(end, "end")
+                answer = my_usage(
+                    client, catalog, resources, identity, list(site.clusters) if clusters is None else list(clusters),
+                    realm, statistic, group_by, first, last, today(), cache,
+                )
+                if catalog.note:
+                    answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
+                usage = _usage(answer, statistic, group_by, resource_names(), "fewer clusters, a shorter period or a different group-by")
+                heading = f"Your {statistic} by {group_by}, {first} to {last}:"
+                return _result(usage, *_usage_texts(usage, heading), response_format)
+
+            return await _in_thread(ctx, work)
 
         tools += [
             StrictTool.strict(find_my_job, title="Find one of my jobs", description=FIND_MY_JOB, annotations=READ_ONLY),

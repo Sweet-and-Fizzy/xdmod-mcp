@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Callable
 from datetime import date
 
 import httpx
@@ -31,11 +32,16 @@ class UnexpectedResponse(XdmodError):
     """XDMoD returned something other than JSON where JSON was expected."""
 
 
+class Cancelled(Exception):
+    """The caller stopped a raw-data read. Not an XdmodError: a cancelled request gets no answer at all."""
+
+
 _REJECTED = "your XDMoD connection has expired or was revoked; reconnect"
 _NOT_RECEIVED = "a proxy in front of XDMoD removed the Authorization header; this is a site configuration problem"
 _METRIC_EXPLORER = "/controllers/metric_explorer.php"
 _USER_INTERFACE = "/controllers/user_interface.php"
 _RAW_DATA = "/rest/v1/warehouse/raw-data"
+ROWS_PER_REPORT = 1000
 
 
 class Client:
@@ -150,7 +156,11 @@ class Client:
     def raw(
         self, realm: str, start: date, end: date, filters: dict[str, list[str]],
         fields: list[str] | None, max_rows: int,
+        on_row: Callable[[int], None] | None = None, should_stop: Callable[[], bool] | None = None,
     ) -> tuple[list[dict], bool]:
+        """Rows and whether `max_rows` cut them short. `on_row` is told the count every 1,000 rows;
+        `should_stop` is checked between lines, and when it is true the stream is closed and
+        Cancelled is raised. A line that is slow to arrive is not interrupted."""
         if not self._token:
             raise XdmodError("raw data needs an XDMoD token")
         params = {"realm": realm, "start_date": start.isoformat(), "end_date": end.isoformat()}
@@ -166,6 +176,8 @@ class Client:
             header: list | None = None
             rows: list[dict] = []
             for line in response.iter_lines():
+                if should_stop is not None and should_stop():
+                    raise Cancelled("the raw data read was cancelled")
                 if line.startswith("{"):
                     # XDMoD sends the 200 before running the query, so a later
                     # failure arrives as a JSON error body inside the stream.
@@ -183,6 +195,8 @@ class Client:
                 if len(rows) >= max_rows:
                     return rows, True
                 rows.append(dict(zip(header, values)))
+                if on_row is not None and len(rows) % ROWS_PER_REPORT == 0:
+                    on_row(len(rows))
             if header is None:
                 raise UnexpectedResponse("XDMoD returned no raw data header")
             return rows, False

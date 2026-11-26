@@ -8,6 +8,7 @@ A job that is not the user's is therefore never returned: it is simply not found
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Literal
@@ -30,6 +31,14 @@ REQUEST_FIELDS = [f.removesuffix(" (Timestamp)") for f in FIELDS]
 SUBMIT_TOLERANCE_SECONDS = 120
 MAX_RECENT_DAYS = 60
 _END = "End Time (Timestamp)"
+
+
+# Told the rows read so far and the days being searched, from the thread doing the search.
+OnRows = Callable[[int, date, date], None]
+
+
+def _raw_callbacks(on_rows: OnRows | None, should_stop: Callable[[], bool] | None, start: date, end: date) -> dict:
+    return {"on_row": (lambda n: on_rows(n, start, end)) if on_rows else None, "should_stop": should_stop}
 
 
 class NoIdentityError(Exception):
@@ -108,6 +117,7 @@ def find_job(
     client: Client, resources: Resources, identity: Identity, cluster: str, job_id: str,
     submitted_at: datetime | date | None, started_at: datetime | date | None, wallclock_seconds: int | None,
     today: date, site: Site, cache: DiskCache,
+    on_rows: OnRows | None = None, should_stop: Callable[[], bool] | None = None,
 ) -> JobAnswer:
     username = identity.username()
     if not username:
@@ -123,7 +133,10 @@ def find_job(
     notes = [capped_note] if capped_note else []
     if submitted_at is None or started_at is None or wallclock_seconds is None:
         notes.append(f"the search window ({start} to {end}) is a default because the job's times were not all given")
-    rows, capped = client.raw("Jobs", start, end, user_filters(username, resource_id), REQUEST_FIELDS, site.max_raw_rows)
+    rows, capped = client.raw(
+        "Jobs", start, end, user_filters(username, resource_id), REQUEST_FIELDS, site.max_raw_rows,
+        **_raw_callbacks(on_rows, should_stop, start, end),
+    )
 
     if capped:
         notes.append(f"the search stopped at {site.max_raw_rows} rows, so the job may be beyond them")
@@ -167,6 +180,7 @@ def find_job(
 def recent_jobs(
     client: Client, resources: Resources, identity: Identity, cluster: str, days: int,
     today: date, site: Site, cache: DiskCache,
+    on_rows: OnRows | None = None, should_stop: Callable[[], bool] | None = None,
 ) -> tuple[list[dict], date | None, str]:
     username = identity.username()
     if not username:
@@ -177,8 +191,10 @@ def recent_jobs(
         days = min(max(days, 1), MAX_RECENT_DAYS)
         notes.append(f"days must be from 1 to {MAX_RECENT_DAYS}; used {days}")
     fresh = freshness(client, cache, resource_id, today)
+    start = today - timedelta(days=days)
     rows, capped = client.raw(
-        "Jobs", today - timedelta(days=days), today, user_filters(username, resource_id), REQUEST_FIELDS, site.max_raw_rows,
+        "Jobs", start, today, user_filters(username, resource_id), REQUEST_FIELDS, site.max_raw_rows,
+        **_raw_callbacks(on_rows, should_stop, start, today),
     )
     if capped:
         notes.append(f"the search stopped at {site.max_raw_rows} rows, so older jobs may be missing")

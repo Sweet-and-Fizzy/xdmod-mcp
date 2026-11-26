@@ -12,7 +12,7 @@ from xdmod_mcp.config import Site
 from xdmod_mcp.identity import FixedIdentity
 from xdmod_mcp import cli
 from xdmod_mcp.resources import Resources
-from helpers import body, fixture, fixture_text
+from helpers import SlowRawStream, body, fixture, fixture_text
 
 
 @pytest.fixture
@@ -212,3 +212,32 @@ def cli_env(tmp_path, monkeypatch) -> CliEnv:
     real = cli.Client
     monkeypatch.setattr(cli, "Client", lambda *a, **k: real(*a, **k, transport=httpx.MockTransport(serve_xdmod)))
     return CliEnv(config)
+
+
+class SlowServerEnv(ServerEnv):
+    """The server over the recorded fixtures, except that raw data streams 10,000 jobs over about three seconds."""
+
+    ROWS = 10_000
+
+    def __init__(self, tmp_path):
+        super().__init__(tmp_path)
+        self.body = many_raw_jobs(self.ROWS, self.today)
+        self.streams: list[SlowRawStream] = []
+
+    def _serve(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("raw-data"):
+            self.seen.append(request)
+            stream = SlowRawStream(self.body)
+            self.streams.append(stream)
+            return httpx.Response(200, stream=stream)
+        return super()._serve(request)
+
+    def stream_closed_within(self, seconds: float) -> bool:
+        """Whether the last raw-data stream was closed, waiting up to `seconds` for it. This blocks the
+        calling thread, so an async test on the JSON-RPC path runs it in a worker thread."""
+        return bool(self.streams) and self.streams[-1].closed.wait(seconds)
+
+
+@pytest.fixture
+def slow_server_env(tmp_path) -> SlowServerEnv:
+    return SlowServerEnv(tmp_path)
