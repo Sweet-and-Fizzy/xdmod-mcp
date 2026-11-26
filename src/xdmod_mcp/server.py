@@ -4,32 +4,48 @@ Per-user tools exist only when there is an identity, and no tool takes a usernam
 who the user is comes from the Identity, never from the model. Every data answer
 says how recent its data is. Expected errors come back as tool errors with their
 message; anything unexpected is left to surface as one.
+
+Each answer is readable text first, with the same result as structured content that
+matches the tool's output schema (the models in answers.py). Arguments are checked
+against a strict schema, and a rejected one is explained with a value that would work.
 """
 
-from __future__ import annotations
-
 import functools
-from datetime import date, datetime
-from typing import Callable
+import json
+from datetime import date, datetime, timezone
+from typing import Annotated, Any, Callable, Literal
 
 from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
-from mcp_types import ToolAnnotations
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+from mcp.server.mcpserver.tools import Tool
+from mcp_types import CallToolResult, TextContent, ToolAnnotations
+from pydantic import ConfigDict, Field, ValidationError
 
-from xdmod_mcp import __version__
+from xdmod_mcp import __version__, answers
+from xdmod_mcp.answers import Freshness, Job, RecentJobs, Usage, UsageRow
 from xdmod_mcp.cache import DiskCache
 from xdmod_mcp.catalog import Catalog, freshness, load_catalog
 from xdmod_mcp.client import Client, XdmodError
 from xdmod_mcp.config import ConfigError, Site
 from xdmod_mcp.identity import Identity
-from xdmod_mcp.jobs import NoIdentityError, find_job, recent_jobs
+from xdmod_mcp.jobs import MAX_RECENT_DAYS, NoIdentityError, find_job, recent_jobs
 from xdmod_mcp.names import Ambiguous, NoMatch
 from xdmod_mcp.resources import Resources, UnknownCluster
 from xdmod_mcp.usage import UsageAnswer, my_usage, site_usage
 
-MAX_ROWS_SHOWN = 50
+MAX_JOBS = 50
+MAX_USAGE_ROWS = 100
+# 25,000 tokens at about four characters a token.
+MAX_TEXT_CHARS = 100_000
+DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
 
 _EXPECTED = (XdmodError, NoIdentityError, UnknownCluster, Ambiguous, NoMatch, ValueError, ConfigError)
+
+Format = Annotated[
+    Literal["concise", "detailed"],
+    Field(description="concise (the default) gives the answer in a few lines; detailed lists every field and "
+                      "adds the full result as JSON."),
+]
 
 
 def _tool_errors(fn):
@@ -45,11 +61,98 @@ def _tool_errors(fn):
     return wrapper
 
 
+# -- strict inputs ---------------------------------------------------------------
+
+def _enum(schema: Any) -> list | None:
+    """The allowed values anywhere in a property's schema (inside anyOf or items too)."""
+    if isinstance(schema, dict):
+        if "enum" in schema:
+            return schema["enum"]
+        for value in schema.values():
+            if (found := _enum(value)) is not None:
+                return found
+    elif isinstance(schema, list):
+        for value in schema:
+            if (found := _enum(value)) is not None:
+                return found
+    return None
+
+
+def _shown(value: Any) -> str:
+    text = json.dumps(value) if not isinstance(value, str) else repr(value)
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
+class StrictTool(Tool):
+    """A tool that rejects unknown arguments and explains a rejected one in words the model can act on."""
+
+    @classmethod
+    def strict(cls, fn: Callable, **kwargs) -> "StrictTool":
+        tool = cls.from_function(fn, structured_output=True, **kwargs)
+        loose = tool.fn_metadata.arg_model
+        tool.fn_metadata.arg_model = type(loose.__name__, (loose,), {"model_config": ConfigDict(extra="forbid")})
+        tool.parameters = tool.fn_metadata.arg_model.model_json_schema(by_alias=True)
+        return tool
+
+    async def run(self, arguments, context, convert_result: bool = False):
+        try:
+            return await super().run(arguments, context, convert_result)
+        except ToolError as e:
+            if isinstance(e, UnexpectedToolError) or not isinstance(e.__cause__, ValidationError):
+                raise
+            # The cause stays a ValidationError, so the server logs field names only.
+            raise ToolError(self._explain(e.__cause__)) from e.__cause__
+
+    def _explain(self, error: ValidationError) -> str:
+        props = self.parameters.get("properties", {})
+        problems = []
+        for err in error.errors():
+            field = str(err["loc"][0]) if err["loc"] else "arguments"
+            path = ".".join(str(p) for p in err["loc"]) or field
+            prop = props.get(field, {})
+            if err["type"] == "extra_forbidden":
+                problems.append(f"`{field}` is not an argument of {self.name}, which takes only: {', '.join(props)}.")
+                continue
+            if err["type"] == "missing":
+                what = f"`{field}` is required"
+            elif err["type"] == "string_pattern_mismatch" and err.get("ctx", {}).get("pattern") == DATE_PATTERN:
+                what = f"`{path}` was {_shown(err['input'])}, but it must be a date as YYYY-MM-DD"
+            elif err["type"] == "literal_error":
+                what = f"`{path}` was {_shown(err['input'])}, which is not one of the allowed values"
+            else:
+                msg = err["msg"]
+                what = f"`{path}` was {_shown(err['input'])}: {msg[0].lower() + msg[1:]}"
+            if (allowed := _enum(prop)) is not None:
+                hint = "use one of: " + ", ".join(str(v) for v in allowed)
+            elif prop.get("examples"):
+                hint = f"for example {field}={json.dumps(prop['examples'][0])}"
+            else:
+                hint = prop.get("description", "")
+            problems.append(f"{what}; {hint}." if hint else f"{what}.")
+        return f"{self.name} was not run because an argument is not valid. " + " ".join(problems)
+
+
+# -- answers ---------------------------------------------------------------------
+
+def _clip(text: str) -> str:
+    if len(text) <= MAX_TEXT_CHARS:
+        return text
+    return text[: MAX_TEXT_CHARS - 200] + "\n... the answer was cut here to fit; ask a narrower question."
+
+
+def _result(model, concise: str, detailed: str, response_format: str) -> CallToolResult:
+    """Readable text first; in detailed form the full structured result follows as JSON."""
+    content = [TextContent(type="text", text=_clip(detailed if response_format == "detailed" else concise))]
+    if response_format == "detailed":
+        content.append(TextContent(type="text", text=model.model_dump_json()))
+    return CallToolResult(content=content, structured_content=model.model_dump(mode="json"))
+
+
 def _day(value: str, label: str) -> date:
     try:
         return date.fromisoformat(value.strip())
     except ValueError:
-        raise ValueError(f"{label} must be a date as YYYY-MM-DD, not '{value}'") from None
+        raise ValueError(f"{label} must be a date as YYYY-MM-DD, such as 2026-11-01, not '{value}'") from None
 
 
 def _moment(value: str | None, label: str) -> datetime | date | None:
@@ -66,44 +169,139 @@ def _moment(value: str | None, label: str) -> datetime | date | None:
         raise ValueError(f"{label} must be an ISO date and time such as 2024-05-01T13:30:00-04:00, not '{value}'") from None
 
 
-def _through(day: date | None, name: str) -> str:
-    return f"Data through {day} ({name})" if day else f"Data freshness unknown ({name})"
+def _fresh_line(f: Freshness, label: str | None = None) -> str:
+    where = label or f.resource
+    return f"Data through {f.through} ({where})" if f.through else f"Data freshness unknown ({where})"
 
 
-def _line(row: dict) -> str:
-    return "; ".join(f"{k}: {v}" for k, v in row.items())
+def _when(moment: datetime | None) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if moment else "unknown"
 
 
-def _rows(rows: list[dict]) -> list[str]:
-    lines = [_line(r) for r in rows[:MAX_ROWS_SHOWN]]
-    if len(rows) > MAX_ROWS_SHOWN:
-        lines.append(f"... and {len(rows) - MAX_ROWS_SHOWN} more rows not shown")
-    return lines
+def _duration(seconds: int | None) -> str:
+    if seconds is None:
+        return "unknown"
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m" if minutes else f"{secs}s"
 
 
-def _describe_catalog(catalog: Catalog) -> list[str]:
-    lines = []
-    if catalog.source == "built-in":
-        lines.append("This list is the package's built-in one, and the site's XDMoD may offer more.")
-    for realm in catalog.realms.values():
-        lines.append(f"\nRealm {realm.id}" + (f": {realm.description}" if realm.description else ""))
-        lines.append("  Statistics:")
-        for sid, label in realm.statistics.items():
-            detail = realm.statistic_descriptions.get(sid)
-            lines.append(f"    {sid} ({label})" + (f": {detail}" if detail else ""))
-        lines.append("  Group-bys: " + ", ".join(f"{d} ({label})" for d, label in realm.dimensions.items()))
-    return lines
+def _size(nbytes: int | None) -> str:
+    if nbytes is None:
+        return "unknown"
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if nbytes < 1024 or unit == "GiB":
+            break
+        nbytes /= 1024
+    return f"{nbytes:.0f} {unit}" if unit == "B" else f"{nbytes:.1f} {unit}"
 
 
-def _usage_text(answer: UsageAnswer, names: Callable[[str], str]) -> str:
-    lines = _rows(answer.rows) or ["No rows were returned."]
-    lines.append("")
-    lines += [_through(day, names(rid)) for rid, day in answer.fresh_through.items()] or ["Data freshness unknown"]
-    if answer.chart_link:
-        lines.append(f"Chart: {answer.chart_link}")
-    if answer.note:
-        lines.append(f"Note: {answer.note}")
-    return "\n".join(lines)
+def _job_summary(job: Job) -> str:
+    parts = [job.exit_state or "state unknown", f"ended {_when(job.ended)}"]
+    if job.wall_seconds is not None:
+        ran = f"ran {_duration(job.wall_seconds)}"
+        if job.requested_wall_seconds is not None:
+            ran += f" of {_duration(job.requested_wall_seconds)} requested"
+        parts.append(ran)
+    if job.cores is not None:
+        parts.append(f"{job.cores} cores" + (f" of {job.requested_cores} requested" if job.requested_cores is not None else ""))
+    if job.queue:
+        parts.append(f"queue {job.queue}")
+    return f"{job.job_id}: " + ", ".join(parts)
+
+
+def _job_detail(job: Job) -> list[str]:
+    return [
+        f"Job {job.job_id}",
+        f"  resource: {job.resource}; queue: {job.queue}",
+        f"  exit state: {job.exit_state}; exit code: {job.exit_code}",
+        f"  submitted {_when(job.submitted)}; started {_when(job.started)}; ended {_when(job.ended)}",
+        f"  waited {_duration(job.wait_seconds)}; ran {_duration(job.wall_seconds)} "
+        f"of {_duration(job.requested_wall_seconds)} requested",
+        f"  cores: {job.cores} used of {job.requested_cores} requested",
+        f"  memory: {_size(job.memory_used)} used of {_size(job.requested_memory)} requested",
+    ]
+
+
+def _number(value: float | None) -> str:
+    if value is None:
+        return "no value"
+    return f"{int(value):,}" if value.is_integer() else f"{value:,.2f}"
+
+
+def _usage(answer: UsageAnswer, statistic: str, group_by: str, names: Callable[[str], str],
+           narrow: str) -> Usage:
+    rows = []
+    for row in answer.rows:
+        cluster = row.get("cluster")
+        group = None if group_by == "none" else (None if row.get(group_by) is None else str(row.get(group_by)))
+        raw = row.get(statistic)
+        try:
+            value = None if raw in (None, "") else float(str(raw).replace(",", ""))
+        except ValueError:
+            value = None
+        rows.append(UsageRow(cluster=cluster, group=group, value=value,
+                             label=" / ".join(filter(None, [cluster, group])) or "all"))
+    notes = [answer.note] if answer.note else []
+    truncated = len(rows) > MAX_USAGE_ROWS
+    if truncated:
+        notes.append(f"only the first {MAX_USAGE_ROWS} of {len(rows)} rows are listed; narrow the request with {narrow}")
+    fresh = [Freshness(resource=names(rid), through=day) for rid, day in answer.fresh_through.items()]
+    return Usage(statistic=statistic, rows=rows[:MAX_USAGE_ROWS], truncated=truncated, freshness=fresh,
+                 chart_link=answer.chart_link, note="; ".join(notes))
+
+
+def _usage_texts(usage: Usage, heading: str) -> tuple[str, str]:
+    def render(detailed: bool) -> str:
+        lines = [heading]
+        for row in usage.rows:
+            if detailed:
+                lines.append(f"  {row.label}: {usage.statistic}: {_number(row.value)} "
+                             f"(cluster: {row.cluster}; group: {row.group})")
+            else:
+                lines.append(f"  {row.label}: {usage.statistic}: {_number(row.value)}")
+        if not usage.rows:
+            lines.append("  No rows were returned.")
+        lines += [_fresh_line(f) for f in usage.freshness] or ["Data freshness unknown"]
+        if usage.chart_link:
+            lines.append(f"Chart: {usage.chart_link}")
+        if usage.note:
+            lines.append(f"Note: {usage.note}")
+        return "\n".join(lines)
+
+    return render(False), render(True)
+
+
+def _catalog_texts(catalog: Catalog, answer: answers.Catalog, site_name: str) -> tuple[str, str]:
+    def render(detailed: bool) -> str:
+        lines = [f"XDMoD at {site_name}."]
+        if not answer.per_user:
+            lines.append(f"Per-user answers are off: {answer.per_user_reason}.")
+        if answer.note:
+            lines.append(f"Note: {answer.note}.")
+        if catalog.source == "built-in":
+            lines.append("This list is the package's built-in one, and the site's XDMoD may offer more.")
+        for realm in answer.realms:
+            lines.append(f"\nRealm {realm.id}" + (f": {realm.description}" if realm.description else ""))
+            if detailed:
+                lines.append("  Statistics:")
+                for s in realm.statistics:
+                    lines.append(f"    {s.id} ({s.label})" + (f": {s.description}" if s.description else ""))
+            else:
+                lines.append("  Statistics: " + ", ".join(f"{s.id} ({s.label})" for s in realm.statistics))
+            lines.append("  Group-bys: " + ", ".join(f"{g.id} ({g.label})" for g in realm.group_bys))
+        lines.append("")
+        lines.append("Clusters: " + (", ".join(f"{c.name} (XDMoD resource {c.resource})" for c in answer.clusters)
+                                     or "none are configured"))
+        by_resource = {c.resource: c.name for c in answer.clusters}
+        for f in answer.freshness:
+            lines.append(_fresh_line(f, f"{by_resource.get(f.resource, f.resource)}, XDMoD resource {f.resource}"))
+        return "\n".join(lines)
+
+    return render(False), render(True)
+
 
 # All five tools only read from XDMoD, so every one carries the same hints.
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
@@ -118,7 +316,8 @@ DESCRIBE_XDMOD = (
     "may not be loaded yet. "
     "It does not return usage numbers or individual jobs: use site_usage, my_usage or my_recent_jobs for those. "
     "It also says whether the per-user tools are available, which they are only when the site connected a token. "
-    "This version of XDMoD has no job performance data such as CPU efficiency or memory over time."
+    "This version of XDMoD has no job performance data such as CPU efficiency or memory over time. "
+    "response_format detailed adds each statistic's description."
 )
 
 SITE_USAGE = (
@@ -133,7 +332,9 @@ SITE_USAGE = (
     "`start` and `end` are dates in YYYY-MM-DD form, and data for the last day or so may not be loaded yet. "
     "`filters` optionally narrows the result and maps a group-by to a name, such as {\"queue\": \"gpu\"}; "
     "names are matched to XDMoD's own. A name that matches several comes back as an error listing the "
-    "candidates, and one that matches nothing comes back as an error saying so."
+    "candidates, and one that matches nothing comes back as an error saying so. "
+    "At most 100 rows are listed, and the answer says when there were more. "
+    "response_format detailed adds every field and the full result as JSON."
 )
 
 FIND_MY_JOB = (
@@ -149,7 +350,8 @@ FIND_MY_JOB = (
     "that does not exist. "
     "A job that finished in the last day may not be loaded into XDMoD yet, and the answer says so when that "
     "is the likely reason. "
-    "This version has no job performance data such as CPU efficiency or memory over time."
+    "This version has no job performance data such as CPU efficiency or memory over time. "
+    "response_format detailed adds every field of the job and the full result as JSON."
 )
 
 MY_RECENT_JOBS = (
@@ -160,7 +362,9 @@ MY_RECENT_JOBS = (
     "`days` is how far back to look, up to 60, and defaults to 14. "
     "It never returns other users' jobs, and this version has no job performance data such as CPU efficiency "
     "or memory over time. "
-    "XDMoD loads data periodically, often nightly, so a job from the last day may be missing."
+    "XDMoD loads data periodically, often nightly, so a job from the last day may be missing. "
+    "At most 50 jobs are listed, and the answer says when there were more. "
+    "response_format detailed adds every field of each job and the full result as JSON."
 )
 
 MY_USAGE = (
@@ -175,7 +379,9 @@ MY_USAGE = (
     "at this site. "
     "It only answers about the signed-in user, never other users, and data from the last day or so may not "
     "be loaded yet. "
-    "This version has no job performance data such as CPU efficiency or memory over time."
+    "This version has no job performance data such as CPU efficiency or memory over time. "
+    "At most 100 rows are listed, and the answer says when there were more. "
+    "response_format detailed adds every field and the full result as JSON."
 )
 
 
@@ -193,94 +399,183 @@ def build_server(
     site: Site, client: Client, identity: Identity, cache: DiskCache,
     today: Callable[[], date] = date.today,
 ) -> MCPServer:
-    server = MCPServer(name=f"xdmod-{site.name}", version=__version__, instructions=SERVER_INSTRUCTIONS)
     resources = Resources(site, client)
+    names = list(site.clusters)
+    # The cluster names become an enum, so the model sees the choices and a wrong one is rejected
+    # before the tool runs. A site with no clusters has nothing to list.
+    ClusterName = Literal[tuple(names)] if names else str  # type: ignore[valid-type]
+    cluster_enum = {"enum": names} if names else None
+    cluster_example = names[0] if names else "owens"
+
+    Cluster = Annotated[ClusterName, Field(
+        description="A cluster name from describe_xdmod.", examples=[cluster_example], json_schema_extra=cluster_enum,
+    )]
+    Realm = Annotated[str, Field(description="A realm ID from describe_xdmod.", examples=["Jobs"])]
+    Statistic = Annotated[str, Field(description="A statistic ID from describe_xdmod for the realm.",
+                                     examples=["total_cpu_hours"])]
+    GroupBy = Annotated[str, Field(description="A group-by ID from describe_xdmod for the realm, or none.",
+                                   examples=["resource"])]
+    Start = Annotated[str, Field(description="First day, as YYYY-MM-DD.", pattern=DATE_PATTERN,
+                                 examples=["2026-11-01"])]
+    End = Annotated[str, Field(description="Last day, as YYYY-MM-DD.", pattern=DATE_PATTERN,
+                               examples=["2026-11-24"])]
 
     def resource_names() -> Callable[[str], str]:
         by_id = {str(v["id"]): str(v["name"]) for v in client.public.dimension_values("Jobs", "resource")}
         return lambda rid: by_id.get(rid, "a resource XDMoD does not list")
 
-    @server.tool(title="What XDMoD can answer", description=DESCRIBE_XDMOD, annotations=READ_ONLY)
-    @_tool_errors
-    def describe_xdmod() -> str:
-        lines = [f"XDMoD at {site.name}."]
-        if identity.username() is None:
-            lines.append(f"Per-user answers are off: {identity.reason()}.")
-        catalog = load_catalog(client, cache)
-        if catalog.note:
-            lines.append(f"Note: {catalog.note}.")
-        lines += _describe_catalog(catalog)
-        lines.append("")
-        for cluster in site.clusters:
-            try:
-                day = freshness(client, cache, resources.resource_id(cluster), today())
-                lines.append(_through(day, f"{cluster}, XDMoD resource {site.clusters[cluster]}"))
-            except UnknownCluster as e:
-                lines.append(f"Data freshness unknown ({cluster}): {e}")
-        if not site.clusters:
-            lines.append("Data freshness unknown: no clusters are configured.")
-        return "\n".join(lines)
+    def job_freshness(cluster: str, day: date | None) -> list[Freshness]:
+        return [Freshness(resource=site.clusters.get(cluster, cluster), through=day)]
 
-    @server.tool(name="site_usage", title="Site usage", description=SITE_USAGE, annotations=READ_ONLY)
+    def job_label(cluster: str) -> str:
+        return f"{cluster}, XDMoD resource {site.clusters.get(cluster, cluster)}"
+
+    @_tool_errors
+    def describe_xdmod(response_format: Format = "concise") -> Annotated[CallToolResult, answers.Catalog]:
+        catalog = load_catalog(client, cache)
+        clusters, fresh, notes = [], [], [catalog.note] if catalog.note else []
+        for cluster, resource in site.clusters.items():
+            clusters.append(answers.Cluster(name=cluster, resource=resource))
+            try:
+                fresh.append(Freshness(resource=resource, through=freshness(client, cache, resources.resource_id(cluster), today())))
+            except UnknownCluster as e:
+                fresh.append(Freshness(resource=resource, through=None))
+                notes.append(f"freshness of {cluster} is unknown: {e}")
+        if not site.clusters:
+            notes.append("data freshness is unknown because no clusters are configured")
+        model = answers.Catalog(
+            realms=[
+                answers.RealmInfo(
+                    id=r.id, name=r.name, description=r.description,
+                    statistics=[answers.Statistic(id=sid, label=label, description=r.statistic_descriptions.get(sid))
+                                for sid, label in r.statistics.items()],
+                    group_bys=[answers.GroupBy(id=d, label=label) for d, label in r.dimensions.items()],
+                )
+                for r in catalog.realms.values()
+            ],
+            source=catalog.source, clusters=clusters, freshness=fresh,
+            per_user=identity.username() is not None,
+            per_user_reason=None if identity.username() is not None else identity.reason(),
+            note="; ".join(notes),
+        )
+        return _result(model, *_catalog_texts(catalog, model, site.name), response_format)
+
     @_tool_errors
     def site_usage_answer(
-        realm: str, statistic: str, group_by: str, start: str, end: str,
-        filters: dict[str, str] | None = None,
-    ) -> str:
+        realm: Realm, statistic: Statistic, group_by: GroupBy, start: Start, end: End,
+        filters: Annotated[dict[str, str] | None, Field(
+            description="Optional: narrows the result. Maps a group-by ID to a name, such as {\"queue\": \"gpu\"}.",
+            examples=[{"queue": "gpu"}],
+        )] = None,
+        response_format: Format = "concise",
+    ) -> Annotated[CallToolResult, Usage]:
         catalog = load_catalog(client, cache)
-        answer = site_usage(
-            client, catalog, realm, statistic, group_by, _day(start, "start"), _day(end, "end"),
-            filters or {}, site, today(), cache,
-        )
+        first, last = _day(start, "start"), _day(end, "end")
+        answer = site_usage(client, catalog, realm, statistic, group_by, first, last, filters or {}, site, today(), cache)
         if catalog.note:
             answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
-        return _usage_text(answer, resource_names())
+        usage = _usage(answer, statistic, group_by, resource_names(), "a filter, a shorter period or a different group-by")
+        heading = f"{statistic} by {group_by}, {first} to {last}, across the site:"
+        return _result(usage, *_usage_texts(usage, heading), response_format)
 
-    if identity.username() is None:
-        return server
+    tools = [
+        StrictTool.strict(describe_xdmod, title="What XDMoD can answer", description=DESCRIBE_XDMOD, annotations=READ_ONLY),
+        StrictTool.strict(site_usage_answer, name="site_usage", title="Site usage", description=SITE_USAGE,
+                          annotations=READ_ONLY),
+    ]
 
-    @server.tool(title="Find one of my jobs", description=FIND_MY_JOB, annotations=READ_ONLY)
-    @_tool_errors
-    def find_my_job(
-        cluster: str, job_id: str, submitted_at: str | None = None, started_at: str | None = None,
-        wallclock_seconds: int | None = None,
-    ) -> str:
-        answer = find_job(
-            client, resources, identity, cluster, job_id, _moment(submitted_at, "submitted_at"),
-            _moment(started_at, "started_at"), wallclock_seconds, today(), site, cache,
-        )
-        lines = {
-            "found": [f"Found job {job_id} on {cluster}.", _line(answer.job or {})],
-            "not_loaded_yet": [f"Job {job_id} on {cluster} is not in XDMoD yet; it may not be loaded."],
-            "not_found": [f"Job {job_id} on {cluster} was not found among your jobs."],
-        }[answer.state]
-        lines.append(_through(answer.fresh_through, cluster))
-        if answer.note:
-            lines.append(f"Note: {answer.note}")
-        return "\n".join(lines)
+    if identity.username() is not None:
 
-    @server.tool(title="My recent jobs", description=MY_RECENT_JOBS, annotations=READ_ONLY)
-    @_tool_errors
-    def my_recent_jobs(cluster: str, days: int = 14) -> str:
-        rows, fresh, note = recent_jobs(client, resources, identity, cluster, days, today(), site, cache)
-        lines = _rows(rows) or [f"No jobs of yours were found on {cluster} in that period."]
-        lines.append(_through(fresh, cluster))
-        if note:
-            lines.append(f"Note: {note}")
-        return "\n".join(lines)
+        @_tool_errors
+        def find_my_job(
+            cluster: Cluster,
+            job_id: Annotated[str, Field(description="The scheduler's job ID, optionally with an array index.",
+                                         examples=["2309582"])],
+            submitted_at: Annotated[str | None, Field(
+                description="Optional: when the job was submitted, as an ISO 8601 time with an offset.",
+                examples=["2026-11-25T14:30:00-05:00"],
+            )] = None,
+            started_at: Annotated[str | None, Field(
+                description="Optional: when the job started, as an ISO 8601 time with an offset.",
+                examples=["2026-11-25T14:35:00-05:00"],
+            )] = None,
+            wallclock_seconds: Annotated[int | None, Field(
+                description="Optional: how long the job ran, in seconds.", ge=0, examples=[3600],
+            )] = None,
+            response_format: Format = "concise",
+        ) -> Annotated[CallToolResult, answers.JobAnswer]:
+            found = find_job(
+                client, resources, identity, cluster, job_id, _moment(submitted_at, "submitted_at"),
+                _moment(started_at, "started_at"), wallclock_seconds, today(), site, cache,
+            )
+            job = Job.from_row(found.job) if found.job else None
+            model = answers.JobAnswer(state=found.state, job=job, freshness=job_freshness(cluster, found.fresh_through),
+                                      note=found.note)
+            headline = {
+                "found": f"Found job {job_id} on {cluster}.",
+                "not_loaded_yet": f"Job {job_id} on {cluster} is not in XDMoD yet; it may not be loaded.",
+                "not_found": f"Job {job_id} on {cluster} was not found among your jobs.",
+            }[found.state]
+            tail = [_fresh_line(f, job_label(cluster)) for f in model.freshness]
+            if model.note:
+                tail.append(f"Note: {model.note}")
+            concise = [headline] + ([_job_summary(job)] if job else []) + tail
+            detailed = [headline] + (_job_detail(job) if job else []) + tail
+            return _result(model, "\n".join(concise), "\n".join(detailed), response_format)
 
-    @server.tool(name="my_usage", title="My usage", description=MY_USAGE, annotations=READ_ONLY)
-    @_tool_errors
-    def my_usage_answer(
-        realm: str, statistic: str, group_by: str, start: str, end: str, clusters: list[str] | None = None,
-    ) -> str:
-        catalog = load_catalog(client, cache)
-        answer = my_usage(
-            client, catalog, resources, identity, list(site.clusters) if clusters is None else clusters,
-            realm, statistic, group_by, _day(start, "start"), _day(end, "end"), today(), cache,
-        )
-        if catalog.note:
-            answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
-        return _usage_text(answer, resource_names())
+        @_tool_errors
+        def my_recent_jobs(
+            cluster: Cluster,
+            days: Annotated[int, Field(description=f"How many days back to look, from 1 to {MAX_RECENT_DAYS}.",
+                                       ge=1, le=MAX_RECENT_DAYS, examples=[14])] = 14,
+            response_format: Format = "concise",
+        ) -> Annotated[CallToolResult, RecentJobs]:
+            rows, fresh, note = recent_jobs(client, resources, identity, cluster, days, today(), site, cache)
+            jobs = [Job.from_row(r) for r in rows]
+            notes = [note] if note else []
+            truncated = len(jobs) > MAX_JOBS
+            if truncated:
+                notes.append(f"only the newest {MAX_JOBS} of {len(jobs)} jobs are listed; ask for fewer days to see a "
+                             "shorter period, or use find_my_job for one job")
+            model = RecentJobs(jobs=jobs[:MAX_JOBS], truncated=truncated, freshness=job_freshness(cluster, fresh),
+                               note="; ".join(notes))
+            if model.jobs:
+                heading = [f"{len(model.jobs)} of your jobs on {cluster} in the last {days} days, newest first:"]
+            else:
+                heading = [f"No jobs of yours were found on {cluster} in the last {days} days."]
+            tail = [_fresh_line(f, job_label(cluster)) for f in model.freshness]
+            if model.note:
+                tail.append(f"Note: {model.note}")
+            concise = heading + [_job_summary(j) for j in model.jobs] + tail
+            detailed = heading + [line for j in model.jobs for line in _job_detail(j)] + tail
+            return _result(model, "\n".join(concise), "\n".join(detailed), response_format)
 
-    return server
+        @_tool_errors
+        def my_usage_answer(
+            realm: Realm, statistic: Statistic, group_by: GroupBy, start: Start, end: End,
+            clusters: Annotated[list[ClusterName] | None, Field(
+                description="Optional: the clusters to report, each a name from describe_xdmod; defaults to all.",
+                examples=[[cluster_example]],
+            )] = None,
+            response_format: Format = "concise",
+        ) -> Annotated[CallToolResult, Usage]:
+            catalog = load_catalog(client, cache)
+            first, last = _day(start, "start"), _day(end, "end")
+            answer = my_usage(
+                client, catalog, resources, identity, list(site.clusters) if clusters is None else list(clusters),
+                realm, statistic, group_by, first, last, today(), cache,
+            )
+            if catalog.note:
+                answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
+            usage = _usage(answer, statistic, group_by, resource_names(), "fewer clusters, a shorter period or a different group-by")
+            heading = f"Your {statistic} by {group_by}, {first} to {last}:"
+            return _result(usage, *_usage_texts(usage, heading), response_format)
+
+        tools += [
+            StrictTool.strict(find_my_job, title="Find one of my jobs", description=FIND_MY_JOB, annotations=READ_ONLY),
+            StrictTool.strict(my_recent_jobs, title="My recent jobs", description=MY_RECENT_JOBS, annotations=READ_ONLY),
+            StrictTool.strict(my_usage_answer, name="my_usage", title="My usage", description=MY_USAGE,
+                              annotations=READ_ONLY),
+        ]
+
+    return MCPServer(name=f"xdmod-{site.name}", version=__version__, instructions=SERVER_INSTRUCTIONS, tools=tools)

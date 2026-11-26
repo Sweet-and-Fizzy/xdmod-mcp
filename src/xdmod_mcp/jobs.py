@@ -182,5 +182,8 @@ def recent_jobs(
     )
     if capped:
         notes.append(f"the search stopped at {site.max_raw_rows} rows, so older jobs may be missing")
+    # XDMoD selects jobs by the day they ended; a day's slack keeps a time-zone difference from dropping any.
+    since = datetime.combine(today - timedelta(days=days + 1), time()).timestamp()
+    rows = [r for r in rows if (_seconds(r.get(_END)) or since) >= since]
     jobs = sorted((_selected(r) for r in rows), key=lambda r: _seconds(r.get(_END)) or 0, reverse=True)
     return jobs, fresh, "; ".join(notes)

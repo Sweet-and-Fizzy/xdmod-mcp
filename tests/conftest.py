@@ -158,10 +158,46 @@ class ServerEnv:
         cache = DiskCache(self.tmp_path, "server")
         return (self.site, client, identity or FixedIdentity("jsmith"), cache, lambda: self.today)
 
+    def server(self, identity=None):
+        from xdmod_mcp.server import build_server
+
+        return build_server(*self.args(identity=identity))
+
 
 @pytest.fixture
 def server_env(tmp_path) -> ServerEnv:
     return ServerEnv(tmp_path)
+
+
+def many_raw_jobs(count: int, last_end: date) -> str:
+    """A raw-data body like raw_jobs_user.txt with `count` jobs for the user, one ending each hour back from `last_end`."""
+    lines = fixture_text("raw_jobs_user.txt").splitlines()
+    header = next(json.loads(l) for l in lines if l.startswith("["))
+    template = dict(zip(header, [json.loads(l) for l in lines if l.startswith("[")][1]))
+    end = int(datetime(last_end.year, last_end.month, last_end.day).timestamp())
+    out = [json.dumps(header)]
+    for n in range(count):
+        row = dict(template)
+        ended = end - n * 3600
+        row.update({"Local Job Id": str(3000000 + n), "End Time (Timestamp)": str(ended),
+                    "Start Time (Timestamp)": str(ended - 7200), "Submit Time (Timestamp)": str(ended - 7800)})
+        out.append(json.dumps([row[h] for h in header]))
+    return "\n".join(out) + "\n"
+
+
+class ManyJobsServerEnv(ServerEnv):
+    """The server over the recorded fixtures, except that raw data holds many more jobs than an answer lists."""
+
+    def _serve(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("raw-data"):
+            self.seen.append(request)
+            return httpx.Response(200, text=many_raw_jobs(120, self.today))
+        return super()._serve(request)
+
+
+@pytest.fixture
+def server_env_many_jobs(tmp_path) -> ManyJobsServerEnv:
+    return ManyJobsServerEnv(tmp_path)
 
 
 class CliEnv:

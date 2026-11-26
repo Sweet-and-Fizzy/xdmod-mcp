@@ -1,4 +1,6 @@
-from datetime import date
+import json
+
+import pytest
 
 from helpers import call, call_raw, list_tools, tool_names, tool_schema
 from xdmod_mcp.identity import FixedIdentity, NoIdentity
@@ -49,7 +51,7 @@ def test_find_my_job_rejects_a_bad_date_as_a_tool_error(server_env):
 
 def test_unknown_cluster_is_a_tool_error(server_env):
     result = call_raw(user_server(server_env), "my_recent_jobs", cluster="nowhere")
-    assert result.is_error and "unknown cluster 'nowhere'" in result.content[0].text
+    assert result.is_error and "'nowhere'" in result.content[0].text and "owens, pitzer" in result.content[0].text
 
 
 def test_my_recent_jobs_states_freshness(server_env):
@@ -132,3 +134,88 @@ def test_descriptions_say_when_to_use_and_what_they_do_not_return(server_env):
         d = tool.description
         assert len(re.findall(r"[.!?](\s|$)", d)) >= 4, tool.name
         assert re.search(r"\b(use|instead)\b", d, re.I), tool.name
+
+
+# -- strict inputs, structured results and response formats ------------------
+
+def test_every_tool_has_an_output_schema_and_described_inputs(server_env):
+    for tool in list_tools(user_server(server_env)):
+        assert tool.output_schema, tool.name
+        props = tool.input_schema.get("properties", {})
+        assert "response_format" in props
+        for name, prop in props.items():
+            assert prop.get("description"), f"{tool.name}.{name}"
+
+
+def test_inputs_reject_extra_arguments_in_the_schema(server_env):
+    server = user_server(server_env)
+    for tool in list_tools(server):
+        assert tool.input_schema.get("additionalProperties") is False, tool.name
+    assert set(tool_schema(server, "describe_xdmod")["properties"]) == {"response_format"}
+
+
+def test_constraints_are_in_the_schema(server_env):
+    s = user_server(server_env)
+    assert tool_schema(s, "my_recent_jobs")["properties"]["days"]["maximum"] == 60
+    assert "pattern" in tool_schema(s, "site_usage")["properties"]["start"]
+    assert tool_schema(s, "find_my_job")["properties"]["cluster"]["enum"] == ["owens", "pitzer"]
+
+
+def test_concise_is_short_and_detailed_adds_the_json(server_env):
+    s = user_server(server_env)
+    concise = call_raw(s, "find_my_job", cluster="owens", job_id="2309582")
+    detailed = call_raw(s, "find_my_job", cluster="owens", job_id="2309582", response_format="detailed")
+    assert len(concise.content) == 1 and "Data through" in concise.content[0].text
+    assert len(detailed.content) == 2 and json.loads(detailed.content[1].text)["state"] == "found"
+    assert concise.structured_content["state"] == "found"
+
+
+def test_structured_content_is_served_in_both_eras(server_env):
+    for mode in ("legacy", "auto"):
+        r = call_raw(user_server(server_env), "my_recent_jobs", mode=mode, cluster="owens")
+        assert not r.is_error and r.structured_content["jobs"][0]["job_id"], mode
+
+
+@pytest.mark.parametrize("tool,args,expect", [
+    ("my_recent_jobs", {"cluster": "owens", "days": 365}, "days"),
+    ("site_usage", {"realm": "Jobs", "statistic": "job_count", "group_by": "none", "start": "25/11/2026", "end": "2026-11-25", "filters": {}}, "start"),
+    ("describe_xdmod", {"surprise": 1}, "surprise"),
+])
+def test_bad_inputs_are_tool_errors_that_name_the_field(server_env, tool, args, expect):
+    r = call_raw(user_server(server_env), tool, **args)
+    assert r.is_error and expect in r.content[0].text
+
+
+@pytest.mark.parametrize("tool,args,valid", [
+    ("my_recent_jobs", {"cluster": "owens", "days": 365}, "14"),
+    ("site_usage", {"realm": "Jobs", "statistic": "job_count", "group_by": "none", "start": "25/11/2026", "end": "2026-11-25"}, "YYYY-MM-DD"),
+    ("describe_xdmod", {"surprise": 1}, "response_format"),
+    ("my_recent_jobs", {"cluster": "nowhere"}, "owens"),
+    ("find_my_job", {"cluster": "owens"}, "job_id"),
+])
+def test_a_bad_input_error_shows_a_valid_value_without_a_traceback(server_env, tool, args, valid):
+    text = call_raw(user_server(server_env), tool, **args).content[0].text
+    assert valid in text and "Traceback" not in text and "errors.pydantic.dev" not in text
+
+
+def test_a_large_result_is_truncated_with_a_hint(server_env_many_jobs):
+    r = call_raw(server_env_many_jobs.server(), "my_recent_jobs", cluster="owens", days=60, response_format="detailed")
+    assert r.structured_content["truncated"] and "fewer days" in r.content[0].text
+    assert len(r.structured_content["jobs"]) == 50
+    assert len(r.content[0].text) / 4 < 25000
+
+
+def test_an_empty_answer_is_valid_and_states_freshness(server_env):
+    r = call_raw(user_server(server_env), "my_recent_jobs", cluster="owens", days=1)
+    assert r.structured_content["jobs"] == [] and r.structured_content["freshness"]
+
+
+def test_usage_rows_are_capped_with_a_hint(server_env, monkeypatch):
+    import xdmod_mcp.client as client_module
+
+    many = [{"queue": f"q{n}", "job_count": str(n)} for n in range(150)]
+    monkeypatch.setattr(client_module.Client, "aggregate", lambda self, *a, **k: many)
+    r = call_raw(build_server(*server_env.args()), "site_usage", realm="Jobs", statistic="job_count",
+                 group_by="queue", start="2016-12-01", end="2016-12-31")
+    assert len(r.structured_content["rows"]) == 100 and r.structured_content["truncated"]
+    assert "filter" in r.content[0].text and "group-by" in r.content[0].text
