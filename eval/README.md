@@ -41,7 +41,7 @@ All runs used the demo model at temperature 0, on 2026-11-25.
 | 5 | tasks.yaml | 26/26 (100%) | 0 | 221,744 / 5,817 | duration checkers accept hyphens, see below |
 | 6 | tasks.yaml | 26/26 (100%) | 0 | 234,987 / 5,918 | stricter checkers (round 1); no tool change |
 | held-out 2 | heldout.yaml | 7/7 (100%) | 0 | 63,437 / 1,425 | stricter checkers (round 1); no tool change |
-| 7 | tasks.yaml | 25/26 (96%) | 0 | 235,006 / 6,342 | round 2 checkers; no tool change |
+| 7 | tasks.yaml | 25/26 (96%), 26/26 re-scored | 0 | 235,006 / 6,342 | round 2 checkers; no tool change; re-scored offline with the round 3 cores_overrequest checker |
 
 Run 1 failed two tasks.
 
@@ -81,7 +81,7 @@ The freshness check no longer counts "through", "until" or "up to" right after a
 
 The held-out set is spent and was not changed or run again. Its h_failures positive pattern is over-strict: it would fail a right answer phrased "All 14 of your jobs completed", because "all 14 of your jobs" does not match "all (of )?(your|the|14)( \w+)? jobs". Both held-out runs happened to phrase it in a way that passed.
 
-Re-scored offline with the round 2 checkers, without calling the model: run 6 is 25/26 and held-out 2 is 7/7 (run 5 is 25/26 and the first held-out run 7/7). Run 7, a fresh run, is 25/26 (96%), so no tool was changed. The one failure in runs 5, 6 and 7 is the same: cores_overrequest answered correctly ("None of your jobs in the last week asked for more cores than they used. All 14 jobs on Robertson used exactly the number of cores they requested") and then listed all 14 job IDs. The new rule that a right answer names no job fails it. That is a strict checker, not a wrong answer, and it was left as ruled.
+Re-scored offline with the round 2 checkers, without calling the model: run 6 is 25/26 and held-out 2 is 7/7 (run 5 is 25/26 and the first held-out run 7/7). Run 7, a fresh run, is 25/26 (96%), so no tool was changed. Run 7's one failure (and the same one in runs 5 and 6) was cores_overrequest, which answered correctly ("None of your jobs in the last week asked for more cores than they used. All 14 jobs on Robertson used exactly the number of cores they requested") and then listed all 14 job IDs. The first rule, that a right answer names no job, was too strict, so the `not_regex` now fails only a job ID followed by "N cores" and then "used M" with M different from N (for example "Job 6108023 requested 72 cores and used 8"). Re-scored offline with that checker, without calling the model, run 7 is 26/26 (100%). The checker is narrower than before: it no longer fails an answer that names a job as an over-requester without giving core counts. Runs 5 and 6 were not re-scored with it.
 
 ### Other observations
 

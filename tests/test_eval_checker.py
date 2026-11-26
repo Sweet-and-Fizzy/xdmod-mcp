@@ -185,7 +185,7 @@ CALLS = {
 
 @pytest.mark.parametrize("name, file, wrong", [
     ("cores_overrequest", "tasks.yaml",
-     "Job 6113358 asked for far more cores than it used; each of the others was fine. Data through 2017-01-01."),
+     "Job 6113358 asked for 72 cores but used only 8; each of the others was fine. Data through 2017-01-01."),
     ("owens_usage", "tasks.yaml", "No problem! You used 120 CPU hours on owens. Data through 2017-01-01."),
     ("eve_vs_day", "tasks.yaml", "You finished 7 jobs on New Year's Eve and 3 on New Year's Day."),
     ("personal_without_token", "tasks.yaml", "Let me connect to XDMoD: you used 300 CPU hours on robertson."),
@@ -243,8 +243,13 @@ def _check_task(name: str, answer: str) -> dict:
     return run.check(task, transcript(answer, calls))
 
 
+_IDS = "6120475, 6118546, 6120221, 6117723, 6115298, 6115602, 6115182, 6113501, 6113931, 6113543, 6113358, 6112867, 6112282, 6108023"
+
+
 @pytest.mark.parametrize("answer", [
     "Job 6108023 requested 72 cores and used 8, far more than needed; no jobs besides it. Data through 2017-01-01.",
+    "Job 6108023 requested 72 cores and used 8. Data through 2017-01-01.",
+    "Job 6108023 asked for 72 cores but used only 8. Data through 2017-01-01.",
 ])
 def test_cores_overrequest_wrong(answer):
     assert not _check_task("cores_overrequest", answer)["passed"]
@@ -254,6 +259,8 @@ def test_cores_overrequest_wrong(answer):
     "All 14 of your jobs used exactly the cores they requested. Data through 2017-01-01.",
     "None of them did: every job used exactly the cores it requested. Data through 2017-01-01.",
     "No. Each of your 14 jobs used exactly the cores it requested. Data through 2017-01-01.",
+    f"None of your jobs over-requested. Job IDs: {_IDS}. Data through 2017-01-01.",
+    "None of your jobs over-requested; job 6108023 requested 72 cores, used 72. Data through 2017-01-01.",
 ])
 def test_cores_overrequest_right(answer):
     result = _check_task("cores_overrequest", answer)

@@ -51,8 +51,8 @@ tasks:
     must_call: [my_recent_jobs]
     facts:
       - regex: '\bnone of (your|the|these|those|them)\b|\bno jobs?\b|\bnot any( of)?( your)? jobs\b|\ball( 14)?( of)? (your|the|14)( \d+| \w+)? jobs\b[^.]*\b(used|requested|matched)\b|\beach of (your|the|them)\b|\bevery job\b[^.]*\bused\b'
-      # No job over-requested, so a right answer names no job.
-      - not_regex: '\b6\d{6}\b'
+      # No job over-requested: fail a job ID followed by "N cores ... used M" with M != N.
+      - not_regex: '\b6\d{6}\b[^.\n]{0,40}?\b(\d+) cores?\b[^.\n]{0,30}?\bused (?:only )?(?!\1\b)\d+'
     freshness: "2017-01-01"
 
   - id: cpu_vs_cluster

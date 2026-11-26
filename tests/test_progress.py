@@ -130,7 +130,7 @@ async def test_two_slow_searches_at_once_both_answer_with_their_own_token(slow_s
             tg.start_soon(run, "find_my_job", {"cluster": "owens", "job_id": "3000000"})
         elapsed = anyio.current_time() - started
     recent, found = results["my_recent_jobs"], results["find_my_job"]
-    assert not recent.is_error and "of your jobs on owens in the last 7 days" in recent.content[0].text
+    assert not recent.is_error and "of your 193 jobs on owens in the last 7 days" in recent.content[0].text
     assert not found.is_error and "Found job 3000000" in found.content[0].text
     # Each stream takes about three seconds, so reading them one after the other would take six.
     assert elapsed < 5.5

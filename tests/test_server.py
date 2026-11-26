@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -201,6 +202,8 @@ def test_a_bad_input_error_shows_a_valid_value_without_a_traceback(server_env, t
 def test_a_large_result_is_truncated_with_a_hint(server_env_many_jobs):
     r = call_raw(server_env_many_jobs.server(), "my_recent_jobs", cluster="owens", days=60, response_format="detailed")
     assert r.structured_content["truncated"] and "fewer days" in r.content[0].text
+    total = int(re.search(r"only the newest 50 of (\d+) jobs", r.content[0].text).group(1))
+    assert f"The newest 50 of your {total} jobs on owens in the last 60 days" in r.content[0].text
     assert len(r.structured_content["jobs"]) == 50
     assert len(r.content[0].text) / 4 < 25000
 

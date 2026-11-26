@@ -401,7 +401,7 @@ DESCRIBE_XDMOD = (
     "It does not return usage numbers or individual jobs: use site_usage, my_usage or my_recent_jobs for those. "
     "It also says whether the per-user tools are available, which they are only when the site connected a token. "
     "This version of XDMoD has no job performance data such as CPU efficiency or memory over time. "
-    "response_format detailed adds each statistic's description."
+    "response_format detailed adds each statistic's description and the full result as JSON in a second text part."
 )
 
 SITE_USAGE = (
@@ -649,7 +649,9 @@ def build_server(
                 model = RecentJobs(jobs=jobs[:MAX_JOBS], truncated=truncated, freshness=job_freshness(cluster, fresh),
                                    note="; ".join(notes))
                 if model.jobs:
-                    heading = [f"{len(model.jobs)} of your jobs on {cluster} in the last {days} days, newest first:"]
+                    shown = (f"The newest {len(model.jobs)} of your {len(jobs)} jobs" if truncated
+                             else f"{len(model.jobs)} of your jobs")
+                    heading = [f"{shown} on {cluster} in the last {days} days, newest first:"]
                 else:
                     heading = [f"No jobs of yours were found on {cluster} in the last {days} days."]
                 tail = [_fresh_line(f, job_label(cluster)) for f in model.freshness]

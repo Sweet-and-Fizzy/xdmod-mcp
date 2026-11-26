@@ -30,9 +30,15 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--insecure", action="store_true", help="do not verify the XDMoD TLS certificate (self-signed test sites)")
     check = commands.add_parser("check-token", help="read a token from standard input and test it against XDMoD")
     check.add_argument("--config", required=True, type=Path)
-    check.add_argument("--expect-user", metavar="NAME", help="also check that the token's XDMoD account has this username")
+    check.add_argument("--expect-user", metavar="NAME", type=_nonblank, help="also check that the token's XDMoD account has this username")
     check.add_argument("--insecure", action="store_true", help="do not verify the XDMoD TLS certificate (self-signed test sites)")
     return parser
+
+
+def _nonblank(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    return value
 
 
 def _serve(config: Path, insecure: bool) -> int:

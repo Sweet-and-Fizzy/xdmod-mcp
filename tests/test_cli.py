@@ -93,6 +93,13 @@ def test_check_token_expect_user(cli_env, capsys, user, code, text):
     assert text in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_check_token_rejects_a_blank_expect_user(cli_env, capsys, blank):
+    with pytest.raises(SystemExit) as e:
+        main(["check-token", "--config", cli_env.config, "--expect-user", blank], stdin="7.s\n")
+    assert e.value.code == 2 and "must not be empty" in capsys.readouterr().err
+
+
 def test_check_token_with_no_usernames_says_so(cli_env_no_usernames, capsys):
     assert main(["check-token", "--config", cli_env_no_usernames.config, "--expect-user", "jsmith"], stdin="7.s\n") == 3
     assert "no usernames" in capsys.readouterr().out

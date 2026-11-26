@@ -62,6 +62,7 @@ With no token, the statistics, realms and group-bys come from a built-in list, b
 | xdmod-mcp | Open XDMoD |
 | --- | --- |
 | 0.0.1 | 11.0.4 |
+| 0.1.0 | 11.0.4 |
 
 ## Checking with the MCP Inspector
 
