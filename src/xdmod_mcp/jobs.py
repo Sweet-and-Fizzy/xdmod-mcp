@@ -52,8 +52,8 @@ def normalize_job_id(job_id: str) -> tuple[str, str | None] | None:
 
 
 def _local(moment: datetime | date) -> datetime:
-    """Local time: a naive time is read in the process's time zone (ood-agent sets TZ to
-    the user's zone for tool servers) and an aware one is converted to it. A plain date
+    """Local time: a naive time is read in the process's time zone (the host that launches
+    the server sets TZ to the user's zone) and an aware one is converted to it. A plain date
     is local midnight."""
     if not isinstance(moment, datetime):
         moment = datetime.combine(moment, time())
