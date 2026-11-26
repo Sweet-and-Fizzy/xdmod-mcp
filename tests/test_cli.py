@@ -66,11 +66,17 @@ def test_serve_carries_the_token_file_reason_to_the_user_and_prints_nothing(cli_
 
 
 def _pipe_with(data: bytes, close: bool = True) -> tuple[int, int]:
-    r, w = os.pipe()
-    os.write(w, data)
+    """A socketpair as Node makes for a stdio 'pipe': (our read fd, the host's fd)."""
+    import socket
+
+    host, ours = socket.socketpair()
+    host.sendall(data)
+    if close:
+        host.shutdown(socket.SHUT_WR)
+    w = host.detach()
     if close:
         os.close(w)
-    return r, w
+    return ours.detach(), w
 
 
 def _is_closed(fd: int) -> bool:
@@ -103,7 +109,7 @@ def test_a_token_fd_that_is_a_regular_file_is_refused(tmp_path):
     f = tmp_path / "t"; f.write_text("7.secret\n")
     fd = os.open(f, os.O_RDONLY)
     token, reason = read_token_fd(fd)
-    assert token is None and "not a pipe or socket" in reason and "secret" not in reason and _is_closed(fd)
+    assert token is None and "not a socket" in reason and "secret" not in reason and _is_closed(fd)
 
 
 def test_a_token_fd_that_is_not_open_is_an_error():
@@ -182,6 +188,56 @@ def test_a_token_with_inner_whitespace_is_refused_from_a_file(tmp_path):
     f = tmp_path / "t"; f.write_text("7.a\nmore\n"); f.chmod(0o600)
     token, reason = read_token(f)
     assert token is None and "valid token" in reason and "7.a" not in reason
+
+
+def test_a_fifo_is_refused_since_another_process_could_reopen_it_through_proc():
+    r, w = os.pipe()
+    os.write(w, b"7.fifo\n"); os.close(w)
+    token, reason = read_token_fd(r)
+    assert token is None and "not a socket" in reason and _is_closed(r)
+
+
+def test_a_huge_fd_number_is_an_error_not_a_crash():
+    token, reason = read_token_fd(1 << 40)
+    assert token is None and "not open" in reason
+
+
+def test_a_4096_byte_token_with_its_newline_is_accepted():
+    r, _ = _pipe_with(b"7." + b"a" * 4094 + b"\n")
+    token, _ = read_token_fd(r)
+    assert token is not None and len(token) == 4096
+
+
+@pytest.mark.parametrize("value", ["42.deadbeefcafef00d", "-1", "2", "1099511627776"])
+def test_a_bad_token_fd_argument_is_refused_without_echoing_it(cli_env, capsys, value):
+    with pytest.raises(SystemExit) as e:
+        main(["serve", "--config", cli_env.config, "--token-fd", value])
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and "--token-fd" in err and "deadbeef" not in err
+
+
+def test_token_fd_given_twice_is_refused(cli_env, capsys):
+    r1, _ = _pipe_with(b"7.one\n")
+    r2, _ = _pipe_with(b"7.two\n")
+    with pytest.raises(SystemExit) as e:
+        main(["serve", "--config", cli_env.config, "--token-fd", str(r1), "--token-fd", str(r2)])
+    assert e.value.code == 2 and "only once" in capsys.readouterr().err
+    os.close(r1); os.close(r2)
+
+
+def test_serve_reads_the_token_before_the_config_so_a_bad_config_still_drains_it(tmp_path, capsys):
+    r, _ = _pipe_with(b"7.drained\n")
+    assert main(["serve", "--config", str(tmp_path / "missing.toml"), "--token-fd", str(r)]) == 1
+    assert _is_closed(r) and "drained" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("data", ["42.dead\xc3\xa9x\n", "42.a b\n"])
+def test_check_token_refuses_a_malformed_token_without_sending_it(cli_env, capsys, data):
+    seen = []
+    real = cli.Client
+    cli_env._monkeypatch.setattr(cli, "Client", lambda *a, **k: seen.append(1) or real(*a, **k))
+    assert main(["check-token", "--config", cli_env.config], stdin=data) == 1
+    assert "not a valid token" in capsys.readouterr().out and seen == []
 
 
 def test_serve_reads_the_token_from_the_fd_over_the_token_file(cli_env, capsys):

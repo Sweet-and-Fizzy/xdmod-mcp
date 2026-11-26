@@ -9,9 +9,12 @@ with the token removed and never include request URLs.
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Callable
 from datetime import date
+
+from urllib.parse import quote, quote_plus
 
 import httpx
 
@@ -42,6 +45,15 @@ _METRIC_EXPLORER = "/controllers/metric_explorer.php"
 _USER_INTERFACE = "/controllers/user_interface.php"
 _RAW_DATA = "/rest/v1/warehouse/raw-data"
 ROWS_PER_REPORT = 1000
+
+
+def _token_forms(token: str) -> list[str]:
+    _, dot, secret = token.partition(".")
+    parts = [token] + ([secret] if dot and len(secret) >= 8 else [])
+    forms = set()
+    for part in parts:
+        forms |= {part, quote(part, safe=""), quote_plus(part), json.dumps(part)[1:-1], repr(part)[1:-1]}
+    return sorted(forms, key=len, reverse=True)
 
 
 class Client:
@@ -87,7 +99,14 @@ class Client:
         return self._http.build_request("GET", path, params=params, headers=headers)
 
     def _scrub(self, text: str) -> str:
-        return text.replace(self._token, "[token]") if self._token else text
+        """`text` with every form of the token XDMoD or a proxy might echo replaced: the whole
+        token or its secret part (after the user id and dot), as is, URL-encoded, or escaped
+        as JSON or a Python repr, in any letter case."""
+        if not self._token:
+            return text
+        for form in _token_forms(self._token):
+            text = re.sub(re.escape(form), "[token]", text, flags=re.IGNORECASE)
+        return text
 
     def _message(self, response: httpx.Response) -> str:
         try:

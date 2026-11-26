@@ -150,3 +150,28 @@ def test_connecting_has_a_short_timeout():
     c = Client("https://x", "7.s")
     assert c._http.timeout.connect == 10 and c._http.timeout.read == 120
     assert c.public._http.timeout.connect == 10
+
+
+TOKEN = "42.deadbeefcafef00d1234"
+
+
+@pytest.mark.parametrize("echo", [
+    "invalid secret deadbeefcafef00d1234",                 # the secret without the user id
+    "tok=42.deadbeefcafef00d1234".replace(".", "%2E"),    # URL-encoded
+    "Bearer%2042.deadbeefcafef00d1234",
+    "DEADBEEFCAFEF00D1234",                                # case changed
+])
+def test_an_error_echoing_any_form_of_the_token_has_it_removed(echo):
+    import json
+    with pytest.raises(XdmodError) as e:
+        Client("https://x", TOKEN, transport=status(403, json.dumps({"message": echo}))).raw("Jobs", D, D, {}, None, 10)
+    assert "deadbeefcafef00d1234" not in str(e.value).lower() and "[token]" in str(e.value)
+
+
+def test_a_non_string_failure_message_is_scrubbed_after_it_is_stringified():
+    import json
+    weird = "42.ab\\cdeadbeef99"
+    body_ = json.dumps({"success": False, "message": {"auth": f"Bearer {weird}"}})
+    with pytest.raises(XdmodError) as e:
+        Client("https://x", weird, transport=status(200, body_)).dimension_values("Jobs", "resource")
+    assert "cdeadbeef99" not in str(e.value)

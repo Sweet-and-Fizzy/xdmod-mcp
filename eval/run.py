@@ -284,15 +284,19 @@ def _spawn_passing_token_fds():
 
 @contextlib.contextmanager
 def _token_fd_for(token: str | None):
-    """Yield the read end of a pipe holding the token, set as this task's token pipe, or None."""
+    """Yield our end of a socketpair holding the token, set as this task's token pipe, or None."""
     if token is None:
         yield None
         return
-    r, w = os.pipe()
+    import socket
+
+    host, server_end = socket.socketpair()  # the server accepts only a socket, as Node makes
     try:
-        os.write(w, (token + "\n").encode())
+        host.sendall((token + "\n").encode())
+        host.shutdown(socket.SHUT_WR)
     finally:
-        os.close(w)
+        host.close()
+    r = server_end.detach()
     reset = _TASK_TOKEN_FD.set(r)
     try:
         yield r
