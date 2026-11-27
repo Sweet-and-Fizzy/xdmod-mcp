@@ -23,7 +23,7 @@ import functools
 import json
 import logging
 import threading
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from typing import Annotated, Any, Callable, Literal, TypeVar
 
 import anyio
@@ -258,7 +258,12 @@ def _fresh_line(f: Freshness, label: str | None = None) -> str:
 
 
 def _when(moment: datetime | None) -> str:
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if moment else "unknown"
+    """A time in the user's zone (the host sets TZ to it), with the zone and its UTC offset."""
+    if moment is None:
+        return "unknown"
+    local = moment.astimezone()
+    offset = local.strftime("%z")
+    return f"{local:%Y-%m-%d %H:%M} {local.tzname()} (UTC{offset[:3]}:{offset[3:]})"
 
 
 def _duration(seconds: int | None) -> str:

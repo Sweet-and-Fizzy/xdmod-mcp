@@ -1,3 +1,4 @@
+import time
 import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -272,3 +273,14 @@ class SlowServerEnv(ServerEnv):
 @pytest.fixture
 def slow_server_env(tmp_path) -> SlowServerEnv:
     return SlowServerEnv(tmp_path)
+
+
+@pytest.fixture
+def tz(monkeypatch):
+    """Set the process time zone, as the host that launches tool servers does."""
+    def use(name):
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+    yield use
+    monkeypatch.undo()
+    time.tzset()

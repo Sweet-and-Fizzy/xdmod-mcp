@@ -227,3 +227,13 @@ def test_usage_rows_are_capped_with_a_hint(server_env, monkeypatch):
 def test_describe_says_own_questions_cannot_be_answered_without_a_user(server_env):
     text = call(build_server(*server_env.args(identity=NoIdentity("no XDMoD token is connected"))), "describe_xdmod")
     assert "your own jobs or usage cannot be answered" in text
+
+
+def test_job_times_are_in_the_users_time_zone_with_the_offset(tz):
+    from datetime import datetime, timezone
+    from xdmod_mcp.server import _when
+    tz("America/New_York")
+    assert _when(datetime(2017, 1, 1, 4, 30, tzinfo=timezone.utc)) == "2016-12-31 23:30 EST (UTC-05:00)"
+    tz("Asia/Kolkata")
+    assert _when(datetime(2017, 1, 1, 4, 30, tzinfo=timezone.utc)) == "2017-01-01 10:00 IST (UTC+05:30)"
+    assert _when(None) == "unknown"

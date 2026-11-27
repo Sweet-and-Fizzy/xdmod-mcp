@@ -7,17 +7,6 @@ from xdmod_mcp.identity import NoIdentity
 from xdmod_mcp.jobs import NoIdentityError, find_job, job_window, normalize_job_id, recent_jobs
 
 
-@pytest.fixture
-def tz(monkeypatch):
-    """Set the process time zone, as the host that launches tool servers does."""
-    def use(name):
-        monkeypatch.setenv("TZ", name)
-        time.tzset()
-    yield use
-    monkeypatch.undo()
-    time.tzset()
-
-
 @pytest.mark.parametrize("raw,expected", [("12345", ("12345", None)), ("12345_7", ("12345", "7")),
     ("12345[7]", ("12345", "7")), ("1234+0", ("1234", None)), ("12345.batch", None), ("abc", None)])
 def test_normalize_job_id(raw, expected):
