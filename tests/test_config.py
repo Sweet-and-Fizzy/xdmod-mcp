@@ -10,7 +10,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def test_loads_a_site(tmp_path):
     site = load_site(FIXTURES / "site.toml")
     assert site.url == "https://localhost:9007" and site.clusters == {"owens": "frearson"}
-    assert site.trusted_unix_user is True and site.job_window_days == 7
+    assert site.trusted_unix_user is True and site.job_window_days == 30
 
 
 def test_unknown_key_is_refused(tmp_path):

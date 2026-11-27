@@ -22,7 +22,7 @@ class Site:
     trusted_unix_user: bool = False
     clusters: dict[str, str] = field(default_factory=dict)
     cache_dir: Path = Path("~/.cache/xdmod-mcp").expanduser()
-    job_window_days: int = 7
+    job_window_days: int = 30
     max_raw_rows: int = 50000
 
     def __post_init__(self):

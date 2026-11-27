@@ -35,7 +35,7 @@ trusted_unix_user = true
 owens = "frearson"
 ```
 
-`clusters` maps the cluster name users know to the resource name in XDMoD. `cache_dir` (default `~/.cache/xdmod-mcp`), `job_window_days` (default 7) and `max_raw_rows` (default 50000) are optional.
+`clusters` maps the cluster name users know to the resource name in XDMoD. `cache_dir` (default `~/.cache/xdmod-mcp`), `job_window_days` (default 30, the days `find_my_job` searches when no job times are given) and `max_raw_rows` (default 50000) are optional.
 
 ## Commands
 

@@ -625,6 +625,10 @@ def build_server(
                     "not_loaded_yet": f"Job {job_id} on {cluster} is not in XDMoD yet; it may not be loaded.",
                     "not_found": f"Job {job_id} on {cluster} was not found among your jobs.",
                 }[found.state]
+                if found.state == "not_found" and found.default_window:
+                    first, last = found.default_window
+                    headline = (f"Job {job_id} on {cluster} was not found in your jobs from {first} to {last}. "
+                                "To search other dates, give when it was submitted.")
                 tail = [_fresh_line(f, job_label(cluster)) for f in model.freshness]
                 if model.note:
                     tail.append(f"Note: {model.note}")

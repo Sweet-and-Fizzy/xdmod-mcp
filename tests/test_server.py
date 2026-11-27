@@ -237,3 +237,16 @@ def test_job_times_are_in_the_users_time_zone_with_the_offset(tz):
     tz("Asia/Kolkata")
     assert _when(datetime(2017, 1, 1, 4, 30, tzinfo=timezone.utc)) == "2017-01-01 10:00 IST (UTC+05:30)"
     assert _when(None) == "unknown"
+
+
+def test_a_job_missing_from_a_default_window_names_the_dates_and_how_to_widen(server_env):
+    text = call(user_server(server_env), "find_my_job", cluster="owens", job_id="9999999")
+    assert re.search(r"Job 9999999 on owens was not found in your jobs from \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d\.", text), text
+    assert "give when it was submitted" in text
+    assert "not found among your jobs" not in text
+
+
+def test_a_job_missing_from_a_window_built_from_its_times_is_not_found(server_env):
+    text = call(user_server(server_env), "find_my_job", cluster="owens", job_id="9999999",
+                submitted_at="2016-12-29T10:00:00+00:00", started_at="2016-12-29T10:05:00+00:00", wallclock_seconds=3600)
+    assert "Job 9999999 on owens was not found among your jobs." in text, text

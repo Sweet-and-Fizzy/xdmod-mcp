@@ -51,6 +51,8 @@ class JobAnswer:
     job: dict | None
     fresh_through: date | None
     note: str = ""
+    # The days searched, when they were a default because the job's times were not all given.
+    default_window: tuple[date, date] | None = None
 
 
 def normalize_job_id(job_id: str) -> tuple[str, str | None] | None:
@@ -132,7 +134,9 @@ def find_job(
 
     start, end, capped_note = job_window(submitted_at, started_at, wallclock_seconds, today, site.job_window_days)
     notes = [capped_note] if capped_note else []
+    default_window = None
     if submitted_at is None or started_at is None or wallclock_seconds is None:
+        default_window = (start, end)
         notes.append(f"the search window ({start} to {end}) is a default because the job's times were not all given")
     rows, capped = client.raw(
         "Jobs", start, end, user_filters(username, resource_id), REQUEST_FIELDS, site.max_raw_rows,
@@ -168,14 +172,14 @@ def find_job(
 
     if fresh is None:
         notes.append("the last day with loaded data is unknown, so the job may not be loaded yet")
-        return JobAnswer("not_loaded_yet", None, fresh, "; ".join(notes))
+        return JobAnswer("not_loaded_yet", None, fresh, "; ".join(notes), default_window)
     if started_at is not None and wallclock_seconds is not None:
         job_end = (_local(started_at) + timedelta(seconds=wallclock_seconds)).date()
         if job_end > fresh:
-            return JobAnswer("not_loaded_yet", None, fresh, "; ".join(notes))
+            return JobAnswer("not_loaded_yet", None, fresh, "; ".join(notes), default_window)
     else:
         notes.append(f"jobs ending after {fresh} may not be loaded yet")
-    return JobAnswer("not_found", None, fresh, "; ".join(notes))
+    return JobAnswer("not_found", None, fresh, "; ".join(notes), default_window)
 
 
 def recent_jobs(
