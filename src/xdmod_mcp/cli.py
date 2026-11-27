@@ -62,6 +62,9 @@ def _nonblank(value: str) -> str:
 
 def _serve(config: Path, insecure: bool, token_fd: int | None = None) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(levelname)s %(message)s")
+    # httpx logs every request at INFO, URL and query included, into the host's per-user server log.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     if token_fd is not None:
         # The host asked to hand over a token, so failing to get one is its bug, not a reason
         # to serve without one.

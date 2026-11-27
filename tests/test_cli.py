@@ -293,3 +293,18 @@ def test_check_token_expect_user_with_a_bad_token_is_still_an_error(cli_env, cap
     monkeypatch.setattr(cli, "Client", lambda url, token, **k: real(url, token, transport=rejected))
     assert main(["check-token", "--config", cli_env.config, "--expect-user", "jsmith"], stdin="7.s\n") == 1
     assert "revoked" in capsys.readouterr().out
+
+
+def test_serve_keeps_httpx_request_lines_out_of_the_log(cli_env):
+    import logging
+
+    loggers = [logging.getLogger(n) for n in ("httpx", "httpcore")]
+    saved = [lg.level for lg in loggers]
+    for lg in loggers:
+        lg.setLevel(logging.NOTSET)
+    try:
+        cli_env.capture_serve()
+        assert [lg.level for lg in loggers] == [logging.WARNING, logging.WARNING]
+    finally:
+        for lg, level in zip(loggers, saved):
+            lg.setLevel(level)
