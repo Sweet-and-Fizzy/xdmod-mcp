@@ -16,6 +16,8 @@ python3.11 -m venv /opt/xdmod-mcp
 
 The command is then `/opt/xdmod-mcp/bin/xdmod-mcp`. Put the site file below at `/etc/xdmod-mcp/site.toml`, owned by root and readable by users. The package keeps its own settings there rather than in OnDemand's configuration, so a site without OnDemand configures it the same way.
 
+xdmod-mcp verifies TLS with the certifi CA bundle, not the system trust store. A site whose XDMoD certificate comes from an internal CA sets `SSL_CERT_FILE` to the system bundle, such as `/etc/pki/tls/certs/ca-bundle.crt` on RHEL and Rocky, in the environment xdmod-mcp runs in. Under ood-agent that means setting it in the PUN environment with `pun_custom_env` in `/etc/ood/config/nginx_stage.yml` and listing it in the server's `env`.
+
 For development, `pip install -e '.[test]'` in a checkout, and add `eval` for the evaluation.
 
 ## Site configuration
