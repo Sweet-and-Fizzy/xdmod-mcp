@@ -574,7 +574,7 @@ def build_server(
             if catalog.note:
                 answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
             usage = _usage(answer, statistic, group_by, resource_names(), "a filter, a shorter period or a different group-by")
-            heading = f"{statistic} by {group_by}, {first} to {last}, across the site:"
+            heading = f"{statistic} by {group_by}, {first} to {answer.end or last}, across the site:"
             return _result(usage, *_usage_texts(usage, heading), response_format)
 
         return await _in_thread(ctx, work)
@@ -683,7 +683,7 @@ def build_server(
                 if catalog.note:
                     answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
                 usage = _usage(answer, statistic, group_by, resource_names(), "fewer clusters, a shorter period or a different group-by")
-                heading = f"Your {statistic} by {group_by}, {first} to {last}:"
+                heading = f"Your {statistic} by {group_by}, {first} to {answer.end or last}:"
                 return _result(usage, *_usage_texts(usage, heading), response_format)
 
             return await _in_thread(ctx, work)

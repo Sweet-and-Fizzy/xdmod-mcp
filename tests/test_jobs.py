@@ -44,6 +44,16 @@ def test_a_future_time_is_rejected():
         job_window(datetime(2017, 2, 1), None, None, date(2017, 1, 9), 7)
 
 
+def test_a_time_one_day_after_today_is_allowed_for_time_zone_skew():
+    today = date(2017, 1, 9)
+    start, end, _ = job_window(datetime(2017, 1, 10, 1, 0), None, None, today, 7)
+    assert start == date(2017, 1, 8) and end == today
+    start, end, _ = job_window(None, datetime(2017, 1, 10, 1, 0), 3600, today, 7)
+    assert end == today
+    with pytest.raises(ValueError, match="future"):
+        job_window(datetime(2017, 1, 11, 1, 0), None, None, today, 7)
+
+
 def test_a_start_after_the_end_is_rejected():
     with pytest.raises(ValueError, match="after"):
         job_window(datetime(2017, 1, 5), datetime(2017, 1, 5), -3600 * 72, date(2017, 1, 9), 7)
@@ -103,7 +113,7 @@ def test_an_evening_time_with_an_offset_is_not_tomorrow(tz):
     start, end, _ = job_window(evening, None, None, date(2026, 11, 25), 7)
     assert start == date(2026, 11, 24) and end == date(2026, 11, 25)
     with pytest.raises(ValueError, match="future"):
-        job_window(datetime(2026, 11, 26, 1, 0, tzinfo=timezone(timedelta(hours=-5))), None, None, date(2026, 11, 25), 7)
+        job_window(datetime(2026, 11, 27, 1, 0, tzinfo=timezone(timedelta(hours=-5))), None, None, date(2026, 11, 25), 7)
 
 
 def test_an_old_submit_date_gives_a_capped_window_with_a_note():

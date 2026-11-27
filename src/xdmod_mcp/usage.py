@@ -28,6 +28,7 @@ class UsageAnswer:
     fresh_through: dict[str, date | None]  # resource ID -> last loaded day
     chart_link: str | None
     note: str = ""
+    end: date | None = None  # the last day actually asked for, when it was cut back to today
 
 
 def _unknown(kind: str, name: str, known, catalog: Catalog) -> ValueError:
@@ -40,7 +41,8 @@ def _unknown(kind: str, name: str, known, catalog: Catalog) -> ValueError:
     return ValueError(text)
 
 
-def _validate(catalog: Catalog, realm: str, statistic: str, group_by: str, start: date, end: date, today: date) -> Realm:
+def _validate(catalog: Catalog, realm: str, statistic: str, group_by: str, start: date, end: date, today: date) -> tuple[Realm, date, str]:
+    """The realm, the end to use, and a note when the end was cut back to today."""
     if realm not in catalog.realms:
         raise _unknown("realm", realm, catalog.realms, catalog)
     r = catalog.realms[realm]
@@ -50,9 +52,14 @@ def _validate(catalog: Catalog, realm: str, statistic: str, group_by: str, start
         raise _unknown("group-by", group_by, r.dimensions, catalog)
     if start > end:
         raise ValueError(f"the start {start} is after the end {end}")
+    if start > today:
+        raise ValueError(f"the start {start} is in the future")
+    note = ""
     if end > today:
-        raise ValueError(f"the end {end} is in the future")
-    return r
+        # The model's idea of today can be a day ahead of the user's, across time zones.
+        note = f"the end {end} is after today, so it was shortened to {today}"
+        end = today
+    return r, end, note
 
 
 def _chart_link(site: Site, realm: str, statistic: str, group_by: str) -> str:
@@ -65,7 +72,7 @@ def site_usage(
     start: date, end: date, filters: dict[str, str], site: Site, today: date, cache: DiskCache,
 ) -> UsageAnswer:
     """Site-wide usage. Always public: `client.public` carries no token."""
-    r = _validate(catalog, realm, statistic, group_by, start, end, today)
+    r, end, shortened = _validate(catalog, realm, statistic, group_by, start, end, today)
     public = client.public
     ids: dict[str, list[str]] = {}
     for key, text in filters.items():
@@ -75,7 +82,7 @@ def site_usage(
 
     rows = public.aggregate(realm, statistic, group_by, start, end, ids)
 
-    notes = []
+    notes = [shortened] if shortened else []
     resource_ids: list[str] = []
     if "resource" in ids:
         resource_ids = ids["resource"]
@@ -102,7 +109,7 @@ def site_usage(
         notes.append("the XDMoD Usage tab cannot show these filters, so there is no chart link")
     else:
         link = _chart_link(site, realm, statistic, group_by)
-    return UsageAnswer(rows, fresh, link, "; ".join(notes))
+    return UsageAnswer(rows, fresh, link, "; ".join(notes), end)
 
 
 def my_usage(
@@ -114,7 +121,7 @@ def my_usage(
     username = identity.username()
     if not username:
         raise NoIdentityError(identity.reason())
-    r = _validate(catalog, realm, statistic, group_by, start, end, today)
+    r, end, shortened = _validate(catalog, realm, statistic, group_by, start, end, today)
     # XDMoD skips a filter for a dimension the realm lacks, which would return everyone's
     # numbers as the user's. The built-in list has no username dimension, but it only
     # stands in when the token was rejected and the request itself then says so.
@@ -134,7 +141,7 @@ def my_usage(
         found = client.aggregate(realm, statistic, group_by, start, end, user_filters(username, resource_id))
         rows.extend({"cluster": cluster, **row} for row in found)
         fresh[resource_id] = freshness(client, cache, resource_id, today)
-    note = ""
+    notes = [shortened] if shortened else []
     if len(resource_ids) > 1:
-        note = "rows are per cluster and not summed, because some statistics (averages) cannot be added"
-    return UsageAnswer(rows, fresh, None, note)
+        notes.append("rows are per cluster and not summed, because some statistics (averages) cannot be added")
+    return UsageAnswer(rows, fresh, None, "; ".join(notes), end)

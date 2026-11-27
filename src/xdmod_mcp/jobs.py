@@ -80,7 +80,8 @@ def job_window(
     """The days to search and a note, empty unless the window was cut to MAX_WINDOW_DAYS from
     the submit (or start) day."""
     for label, moment in (("submit", submitted_at), ("start", started_at)):
-        if moment is not None and _local(moment).date() > today:
+        # One day of slack covers a model whose idea of today is a day ahead of the user's.
+        if moment is not None and _local(moment).date() > today + timedelta(days=1):
             raise ValueError(f"the job's {label} time {_local(moment).date()} is in the future")
     if started_at is not None and wallclock_seconds is not None:
         end = (_local(started_at) + timedelta(seconds=wallclock_seconds)).date()
@@ -91,7 +92,7 @@ def job_window(
     if anchor_moment is None:
         start = end - timedelta(days=default_days)
         return start - timedelta(days=1), min(end + timedelta(days=1), today), ""
-    start = _local(anchor_moment).date()
+    start = min(_local(anchor_moment).date(), today)
     if start > end:
         raise ValueError(f"the job's start {start} is after its end {end}")
     padded = min(end + timedelta(days=1), today)

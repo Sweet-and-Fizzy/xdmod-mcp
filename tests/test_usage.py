@@ -65,11 +65,23 @@ def test_unknown_realm_and_group_by(usage_env):
         my_usage(*usage_env.args(group_by="zzz"))
 
 
-def test_future_end_is_rejected(usage_env):
+def test_future_end_is_cut_back_to_today_with_a_note(usage_env):
+    for answer in (site_usage(*usage_env.site_args(end=date(2999, 1, 1))), my_usage(*usage_env.args(end=date(2999, 1, 1)))):
+        assert answer.end == date(2017, 1, 9)
+        assert "2999-01-01" in answer.note and str(date(2017, 1, 9)) in answer.note
+    assert all(r.url.params["end_date"] == str(date(2017, 1, 9)) for r in usage_env.data_requests)
+
+
+def test_an_end_of_today_has_no_shortening_note(usage_env):
+    answer = site_usage(*usage_env.site_args(end=date(2017, 1, 9)))
+    assert answer.end == date(2017, 1, 9) and "shortened" not in answer.note
+
+
+def test_a_start_in_the_future_is_rejected(usage_env):
     with pytest.raises(ValueError, match="future"):
-        site_usage(*usage_env.site_args(end=date(2999, 1, 1)))
+        site_usage(*usage_env.site_args(start=date(2999, 1, 1), end=date(2999, 2, 1)))
     with pytest.raises(ValueError, match="future"):
-        my_usage(*usage_env.args(end=date(2999, 1, 1)))
+        my_usage(*usage_env.args(start=date(2999, 1, 1), end=date(2999, 2, 1)))
 
 
 def test_start_after_end_is_rejected(usage_env):
