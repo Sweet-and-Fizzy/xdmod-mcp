@@ -302,6 +302,7 @@ class DemoEnv:
         self.queues: list[tuple[str, str, int]] | None = None  # (id, name, value)
         self.fresh: dict[str, str] = {}  # resource ID -> the last day its freshness probe finds jobs
         self.stop: dict[str, str] = {}  # series name -> the last day the usage timeseries keeps for it
+        self.range_counts: dict[str, str] = {}  # resource name -> its started_job_count over the range
         self.tmp_path = tmp_path
         self.site = Site(url="https://xdmod.example", name="Demo", clusters={"hpc": "hpc", "owens": "frearson"},
                          xdmod_time_zone="America/New_York")
@@ -372,6 +373,9 @@ class DemoEnv:
                 name = f"none_user_{resource}" if group_by == "none" else "queue_user"
                 return httpx.Response(200, text=fixture(f"get_data_timeseries_day_{name}.json"))
             return httpx.Response(200, text=fixture("get_data_timeseries_day_resource_total.json"))
+        if statistic == "started_job_count" and not timeseries:
+            records = [{"resource": n, statistic: c} for n, c in self.range_counts.items()]
+            return httpx.Response(200, json={"success": True, "records": records})
         if statistic == "avg_waitduration_hours":
             records = [{"resource": "frearson", statistic: "0.9"}, {"resource": "hpc", statistic: "0.6"}]
             return httpx.Response(200, json={"success": True, "records": records})

@@ -321,10 +321,32 @@ def test_a_kept_group_with_no_values_by_period_is_left_out_of_text_and_chart(dem
     demo.stop = {"frearson": "2026-11-01"}
     answer = site_usage(*demo.site_args(), period="day")
     assert list(by_group(answer)) == ["hpc"] and [s["name"] for s in answer.chart["series"]] == ["hpc"]
-    assert answer.chart["others_count"] == 0 and answer.others_count == 0
+    assert answer.chart["others_count"] == 1 and answer.others_count == 1
+    assert "1 more group left out" in answer.note
+
+
+def test_a_cluster_with_no_values_by_period_is_counted_as_left_out(demo):
+    demo.stop = {"Screwdriver": "2026-11-01"}
+    answer = my_usage(*demo.args(clusters=["hpc"], group_by="none"), period="day")
+    assert answer.rows == [] and answer.others_count == 1 and "1 more group left out" in answer.note
 
 
 def test_my_usage_with_no_group_by_on_cpu_hours_warns_resources_are_not_comparable(demo):
     chart = my_usage(*demo.args(statistic="total_cpu_hours")).chart
     assert chart["categories"] == [{"name": "hpc", "value": 120.5}, {"name": "owens", "value": 80.25}]
     assert "not-comparable-across-resources" in [w["code"] for w in chart["warnings"]]
+
+
+def test_an_averages_range_value_is_no_value_when_nothing_was_counted(demo):
+    demo.range_counts = {"frearson": "0", "hpc": "4"}
+    for period in ("total", "day"):
+        answer = site_usage(*demo.site_args(statistic="avg_waitduration_hours"), period=period)
+        counted = [r.url.params for r in demo.data_requests
+                   if r.url.params["dataset_type"] == "aggregate" and r.url.params["statistic"] == "started_job_count"]
+        assert counted and counted[-1]["start_date"] == "2026-11-02"
+        ranges = {row["resource"]: row["avg_waitduration_hours"] for row in answer.rows if row.get("period") is None}
+        assert ranges["frearson"] is None and float(ranges["hpc"]) == 0.6
+    my = my_usage(*demo.args(clusters=["hpc"], statistic="avg_waitduration_hours", group_by="resource"))
+    assert all(r.url.params["username_filter"] == "jesse" for r in demo.data_requests
+               if r.url.params["statistic"] == "started_job_count" and "username_filter" in r.url.params)
+    assert my.rows

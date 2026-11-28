@@ -122,6 +122,33 @@ def _series(
     return found
 
 
+def _ranges(
+    client: Client, realm: str, statistic: str, group_by: str, first: date, last: date,
+    filters: dict[str, list[str]], unit: str,
+) -> list[dict]:
+    """Each group's row over the range. An empty answer is one {"Message": "Dataset is empty"}
+    record, not a group. For an average, a second request with the same filters fetches what it
+    divides by over the range (get_data takes one statistic), and a group that counted nothing
+    gets no value instead of XDMoD's 0."""
+    rows = [row for row in client.aggregate(realm, statistic, group_by, first, last, filters, aggregation_unit=unit)
+            if group_by in row]
+    counted_by = denominator(realm, statistic)
+    if counted_by and rows:
+        counts = dict(aggregate_values(client.aggregate(realm, counted_by, group_by, first, last, filters,
+                                                        aggregation_unit=unit), group_by, counted_by))
+        rows = [row if (counts.get(str(row[group_by])) or 0) > 0 else {**row, statistic: None} for row in rows]
+    return rows
+
+
+def _with_values(
+    kept: list[tuple[str, float | None]], series: dict[str, dict[str, float]],
+) -> tuple[list[tuple[str, float | None]], int]:
+    """The kept groups that have values by period, and how many had none. Rule 11 drops a series
+    with no values; the answer counts it with the groups left out, so text and chart agree."""
+    have = [(name, value) for name, value in kept if series.get(name)]
+    return have, len(kept) - len(have)
+
+
 def _probed(realm: str, days: dict[str, date | None], today: date) -> dict:
     """The freshness probe's last days as the builder takes them: the realm's latest data day and,
     by name, each resource's (rules 3 and 4). The probe counts Jobs, so other realms get neither."""
@@ -156,8 +183,6 @@ def _period_rows(
     rows = []
     for name, value in kept:
         values = series.get(name, {})
-        if not values:
-            continue  # rule 11: a series with no values is dropped, from the chart and so from the text
         if unit == "Week":
             values = weeks_from_days(values)
         rows.append({**base, key: name, statistic: value})
@@ -224,9 +249,7 @@ def site_usage(
     unit = UNITS.get(period)
     first, last = _days(period, start, end, today)
     fetch_unit = "Month" if unit == "Month" else "Day" if unit else "Auto"
-    # An empty answer is one {"Message": "Dataset is empty"} record, not a group.
-    rows = [row for row in public.aggregate(realm, statistic, group_by, first, last, ids, aggregation_unit=fetch_unit)
-            if group_by in row]
+    rows = _ranges(public, realm, statistic, group_by, first, last, ids, fetch_unit)
 
     notes = [shortened] if shortened else []
     resource_ids: list[str] = []
@@ -278,7 +301,9 @@ def site_usage(
         if wanted is not None:
             series_filters[group_by] = wanted
     found = _series(public, realm, statistic, group_by, first, last, series_filters, fetch_unit) if kept else {}
-    series = {name: found.get(name, {}) for name, _ in kept}
+    kept, empty = _with_values(kept, found)
+    others += empty
+    series = {name: found[name] for name, _ in kept}
     if others:
         notes.append(_left_out(others))
     return UsageAnswer(_period_rows(kept, series, group_by, statistic, unit, first, last), fresh, link,
@@ -322,9 +347,8 @@ def my_usage(
     found: dict[str, list[dict]] = {}
     fresh: dict[str, date | None] = {}
     for cluster, resource_id in resource_ids.items():
-        answer = client.aggregate(realm, statistic, group_by, first, last, user_filters(username, resource_id),
-                                  aggregation_unit=fetch_unit)
-        found[cluster] = [row for row in answer if group_by in row]
+        found[cluster] = _ranges(client, realm, statistic, group_by, first, last, user_filters(username, resource_id),
+                                 fetch_unit)
         rows.extend({"cluster": cluster, **row} for row in found[cluster])
         fresh[resource_id] = freshness(client, cache, resource_id, today)
     notes = [shortened] if shortened else []
@@ -356,6 +380,9 @@ def my_usage(
             got = _series(client, realm, statistic, "none", first, last, user_filters(username, resource_ids[cluster]),
                           fetch_unit)
             series[cluster] = next(iter(got.values()), {})
+        kept, empty = _with_values(kept, series)
+        others += empty
+        series = {name: series[name] for name, _ in kept}
         period_rows = [row for name, value in kept
                        for row in _period_rows([(name, value)], series, "none", statistic, unit, first, last, cluster=name)]
         if others:
@@ -385,7 +412,9 @@ def my_usage(
             if wanted is not None:
                 filters[group_by] = wanted
         got = _series(client, realm, statistic, group_by, first, last, filters, fetch_unit) if kept else {}
-        series = {name: got.get(name, {}) for name, _ in kept}
+        kept, empty = _with_values(kept, got)
+        others_total += empty
+        series = {name: got[name] for name, _ in kept}
         period_rows += _period_rows(kept, series, group_by, statistic, unit, first, last, cluster=cluster)
     if others_total:
         notes.append(_left_out(others_total))
