@@ -437,15 +437,15 @@ DESCRIBE_XDMOD = (
     "may not be loaded yet. "
     "It does not return usage numbers or individual jobs: use site_usage, my_usage or my_recent_jobs for those. "
     "It also says whether the per-user tools are available, which they are only when the site connected a token. "
-    "This version of XDMoD has no job performance data such as CPU efficiency or memory over time. "
+    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
     "response_format detailed adds each statistic's description and the full result as JSON in a second text part."
 )
 
 SITE_USAGE = (
     "Answers a site-wide usage question from XDMoD's public view, such as total CPU hours by queue in a month. "
     "Use it for how the whole site is used; use my_usage instead for your own totals. "
-    "It never returns another user's individual jobs, and this version has no job performance data such as "
-    "CPU efficiency or memory over time. "
+    "It never returns another user's individual jobs. "
+    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
     "`realm` is the kind of data (for example Jobs), `statistic` is the measure to report (for example job_count "
     "or total_cpu_hours), and `group_by` is how to split the result (for example resource or queue; "
     "none means no split, when describe_xdmod lists it). XDMoD calls a cluster or partition a resource. "
@@ -475,7 +475,7 @@ FIND_MY_JOB = (
     "that does not exist. "
     "A job that finished in the last day may not be loaded into XDMoD yet, and the answer says so when that "
     "is the likely reason. "
-    "This version has no job performance data such as CPU efficiency or memory over time. "
+    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
     "response_format detailed adds every field of the job and the full result as JSON."
 )
 
@@ -485,8 +485,8 @@ MY_RECENT_JOBS = (
     "use find_my_job instead when you know a specific job ID, and my_usage for totals. "
     "`cluster` must be one that describe_xdmod lists (XDMoD calls these resources). "
     "`days` is how far back to look, up to 60, and defaults to 14. "
-    "It never returns other users' jobs, and this version has no job performance data such as CPU efficiency "
-    "or memory over time. "
+    "It never returns other users' jobs. "
+    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
     "XDMoD loads data periodically, often nightly, so a job from the last day may be missing. "
     "At most 50 jobs are listed, and the answer says when there were more. "
     "response_format detailed adds every field of each job and the full result as JSON."
@@ -504,7 +504,7 @@ MY_USAGE = (
     "at this site. "
     "It only answers about the signed-in user, never other users, and data from the last day or so may not "
     "be loaded yet. "
-    "This version has no job performance data such as CPU efficiency or memory over time. "
+    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
     "`period` is total (the default), or day, week or month to add each row's value in every period; by "
     f"period, only the top {MAX_SERIES} rows of each cluster by their value over the range are given, and the answer says "
     "how many more were left out. Weeks start Monday and are offered only for totals, not averages. "

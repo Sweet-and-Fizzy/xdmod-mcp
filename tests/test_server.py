@@ -344,3 +344,10 @@ def test_an_answer_without_a_chart_has_no_chart_line(demo):
                  start="2026-11-02", end="2026-11-22")
     assert "chart" not in r.structured_content
     assert CHART_SHOWN not in r.content[0].text
+
+
+def test_tool_descriptions_say_the_tools_lack_performance_data_not_xdmod():
+    from xdmod_mcp import server as s
+    for text in (s.DESCRIBE_XDMOD, s.SITE_USAGE, s.FIND_MY_JOB, s.MY_RECENT_JOBS, s.MY_USAGE):
+        assert "This version" not in text and "this version" not in text, text
+        assert "These tools don't give job performance data" in text, text
