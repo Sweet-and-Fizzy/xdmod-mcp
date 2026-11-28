@@ -5,7 +5,7 @@ import pytest
 
 from helpers import call, call_raw, list_tools, tool_names, tool_schema
 from xdmod_mcp.identity import FixedIdentity, NoIdentity
-from xdmod_mcp.server import build_server
+from xdmod_mcp.server import CHART_SHOWN, build_server
 
 
 def user_server(env, **kw):
@@ -328,3 +328,19 @@ def test_an_ordered_bucket_answer_lists_every_bucket_in_the_charts_order(demo):
     names = [c["name"] for c in r.structured_content["chart"]["categories"]]
     assert [text.index(f"  {n}: job_count:") for n in names] == sorted(text.index(f"  {n}: job_count:") for n in names)
     assert "  2: job_count: 0" in text and "  257 - 512: job_count: 0" in text
+
+
+def test_a_charted_answer_tells_the_model_the_user_sees_the_chart(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="resource",
+                 start="2026-11-02", end="2026-11-22", period="week")
+    assert not r.is_error and "chart" in r.structured_content
+    first = r.content[0].text.splitlines()[0]
+    assert first == CHART_SHOWN, first
+    assert "2026-11-02" in r.content[0].text, "every value is still in the text"
+
+
+def test_an_answer_without_a_chart_has_no_chart_line(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="none",
+                 start="2026-11-02", end="2026-11-22")
+    assert "chart" not in r.structured_content
+    assert CHART_SHOWN not in r.content[0].text

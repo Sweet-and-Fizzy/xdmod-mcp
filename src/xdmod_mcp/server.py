@@ -352,9 +352,16 @@ def _usage(answer: UsageAnswer, statistic: str, group_by: str, names: Callable[[
                  chart_link=answer.chart_link, note="; ".join(notes), chart=answer.chart)
 
 
+CHART_SHOWN = ("The user sees this data as a chart with a table and CSV download below your answer. "
+               "Summarize what stands out, such as the busiest periods, how the groups compare and any gaps "
+               "in the data, rather than repeating the values.")
+
+
 def _usage_texts(usage: Usage, heading: str) -> tuple[str, str]:
     def render(detailed: bool) -> str:
-        lines = [heading]
+        # Said beside the data, where a model follows it more reliably than in the system prompt.
+        # The values stay below, for follow-up questions.
+        lines = [CHART_SHOWN, heading] if usage.chart else [heading]
         about = [_fresh_line(f) for f in usage.freshness] or ["Data freshness unknown"]
         if usage.chart_link:
             about.append(f"Chart: {usage.chart_link}")
