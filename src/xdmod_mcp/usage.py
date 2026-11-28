@@ -19,9 +19,10 @@ from urllib.parse import urlencode
 from xdmod_mcp.cache import DiskCache
 from xdmod_mcp.catalog import FRESHNESS_WINDOW, Catalog, Realm, freshness
 from xdmod_mcp.chart_input import (
-    MAX_SERIES, aggregate_values, denominator, gap_empty_periods, period_values, timeseries_values, to_builder_input,
+    MAX_SERIES, aggregate_values, denominator, drawn_values, gap_empty_periods, period_values, timeseries_values,
+    to_builder_input,
 )
-from xdmod_mcp.charts import build_chart, is_additive, period_starts, weeks_from_days
+from xdmod_mcp.charts import ORDERED_DIMENSIONS, build_chart, is_additive, period_starts, weeks_from_days
 from xdmod_mcp.client import Client
 from xdmod_mcp.config import Site
 from xdmod_mcp.identity import Identity
@@ -34,6 +35,9 @@ log = logging.getLogger("xdmod_mcp.usage")
 MAX_LISTED = 20
 MAX_USAGE_ROWS = 100
 UNITS = {"day": "Day", "week": "Week", "month": "Month"}
+# The most periods one answer lists. About thirteen months of days, five years of weeks or twenty years
+# of months: a line of 400 points still reads, and the text stays a bounded list of rows per group.
+MAX_PERIODS = {"day": 400, "week": 260, "month": 240}
 
 
 @dataclass
@@ -92,6 +96,34 @@ def _refuse_weeks(statistic: str) -> None:
             f"weeks are offered only for totals such as core-hours or jobs; {statistic} is an average "
             "or a distinct count, so ask by day or month"
         )
+
+
+def _refuse_too_many_periods(period: str, statistic: str, first: date, last: date) -> None:
+    unit = UNITS.get(period)
+    if unit is None:
+        return
+    count = len(period_starts(unit, first.isoformat(), last.isoformat()))
+    if count <= MAX_PERIODS[period]:
+        return
+    coarser = {"day": "week or month" if is_additive(statistic) else "month", "week": "month"}.get(period)
+    ask = f"ask by {coarser} or shorten the range" if coarser else "shorten the range"
+    raise ValueError(
+        f"by {period}, an answer covers at most {MAX_PERIODS[period]} {period}s, and {first} to {last} "
+        f"is {count}; {ask}"
+    )
+
+
+def _bucket_order(client: Client, realm: str, dimension: str) -> dict:
+    """For an ordered dimension (rule 6), its buckets in XDMoD's order from get_dimension, as the
+    builder takes them. Without that order the bars keep the aggregate's order, unfilled."""
+    if dimension not in ORDERED_DIMENSIONS:
+        return {}
+    try:
+        names, complete = client.dimension_order(realm, dimension)
+    except Exception as e:
+        log.warning("no bucket order for %s %s: %s", realm, dimension, e)
+        return {}
+    return {"dimension_order": names, "dimension_complete": complete} if names else {}
 
 
 def _days(period: str, start: date, end: date, today: date) -> tuple[date, date]:
@@ -173,11 +205,22 @@ def _group_filter(values: list[dict], kept: list[tuple[str, float | None]]) -> l
     return None if None in ids else ids
 
 
+def _drawn(series: dict[str, dict[str, float]], payload: dict | None) -> dict[str, dict[str, float | None]]:
+    """Each series' values as its chart draws them, by name; empty without a chart. The payload's
+    series are `series`' in order (the adapter keeps every series here, since each has values)."""
+    if payload is None:
+        return {}
+    return dict(zip(series, drawn_values(payload)))
+
+
 def _period_rows(
     kept: list[tuple[str, float | None]], series: dict[str, dict[str, float]], key: str, statistic: str,
     unit: str, first: date, last: date, cluster: str | None = None,
+    drawn: dict[str, dict[str, float | None]] | None = None,
 ) -> list[dict]:
-    """Each kept group's row for the range, then its value in every period."""
+    """Each kept group's row for the range, then its value in every period: the chart's value where
+    there is a chart, so a period the chart leaves empty (after XDMoD's data or a series ends) is
+    never a 0 in the text."""
     periods = period_starts(unit, first.isoformat(), last.isoformat())
     base = {"cluster": cluster} if cluster else {}
     rows = []
@@ -185,9 +228,12 @@ def _period_rows(
         values = series.get(name, {})
         if unit == "Week":
             values = weeks_from_days(values)
+        if drawn and name in drawn:
+            by_period = [drawn[name].get(p) for p in periods]
+        else:
+            by_period = period_values(values, periods, statistic)
         rows.append({**base, key: name, statistic: value})
-        rows += [{**base, key: name, "period": p, statistic: v}
-                 for p, v in zip(periods, period_values(values, periods, statistic))]
+        rows += [{**base, key: name, "period": p, statistic: v} for p, v in zip(periods, by_period)]
     return rows
 
 
@@ -199,10 +245,10 @@ def _chart(
     r: Realm, statistic: str, dimension: str, unit: str | None, start: date, end: date, today: date,
     site: Site | None, notes: list[str], dimension_filtered: bool, others: int, link: str | None,
     series: dict[str, dict[str, float]] | None = None, categories: list[tuple[str, float | None]] | None = None,
-    probed: dict | None = None,
+    probed: dict | None = None, **order,
 ) -> dict | None:
-    """The chart payload, or None when there is nothing to draw (no data, or a single value) or
-    when the builder can't fit XDMoD's answer; the text answer stands either way."""
+    """The chart payload, or None when there is no data or the builder fails on XDMoD's answer for
+    any reason, logged; the text answer stands either way. `_shown` says whether it is worth drawing."""
     if categories is not None and sum(v is not None for _, v in categories) < 2:
         return None
     if series is not None and not any(series.values()):
@@ -216,14 +262,19 @@ def _chart(
             others_count=others, link=link,
             instance={"name": site.name, "url": site.url} if site else None,
             time_zone=site.xdmod_time_zone if site else None,
-            series=series, categories=categories, **(probed or {}),
+            series=series, categories=categories, **(probed or {}), **order,
         ))
-    except ValueError as e:
-        log.warning("no chart for %s %s: %s", r.id, statistic, e)
-        return None
-    if series is not None and sum(p["value"] is not None for s in payload["series"] for p in s["points"]) < 2:
+    except Exception as e:  # an unexpected jsonstore shape costs the chart, never the answer
+        log.warning("no chart for %s %s: %s: %s", r.id, statistic, type(e).__name__, e)
         return None
     return payload
+
+
+def _shown(payload: dict | None) -> dict | None:
+    """The payload, unless it is a timeseries with fewer than two values: a single value opens no chart."""
+    if payload is None or payload["dataset_type"] != "timeseries":
+        return payload
+    return payload if sum(p["value"] is not None for s in payload["series"] for p in s["points"]) >= 2 else None
 
 
 def site_usage(
@@ -235,6 +286,7 @@ def site_usage(
     r, end, shortened = _validate(catalog, realm, statistic, group_by, start, end, today)
     if period == "week":
         _refuse_weeks(statistic)
+    _refuse_too_many_periods(period, statistic, *_days(period, start, end, today))
     public = client.public
     ids: dict[str, list[str]] = {}
     filter_notes: list[str] = []
@@ -292,7 +344,8 @@ def site_usage(
     if unit is None:
         groups = aggregate_values(rows, group_by, statistic)
         kept = groups[:MAX_USAGE_ROWS]
-        return UsageAnswer(rows, fresh, link, "; ".join(notes), end, chart=chart(len(groups) - len(kept), categories=kept))
+        return UsageAnswer(rows, fresh, link, "; ".join(notes), end,
+                           chart=chart(len(groups) - len(kept), categories=kept, **_bucket_order(public, realm, group_by)))
 
     kept, others = _rank(aggregate_values(rows, group_by, statistic))
     series_filters = dict(ids)
@@ -306,8 +359,10 @@ def site_usage(
     series = {name: found[name] for name, _ in kept}
     if others:
         notes.append(_left_out(others))
-    return UsageAnswer(_period_rows(kept, series, group_by, statistic, unit, first, last), fresh, link,
-                       "; ".join(notes), last, unit=unit, start=first, others_count=others, chart=chart(others, series=series))
+    payload = chart(others, series=series)
+    return UsageAnswer(_period_rows(kept, series, group_by, statistic, unit, first, last, drawn=_drawn(series, payload)),
+                       fresh, link, "; ".join(notes), last, unit=unit, start=first, others_count=others,
+                       chart=_shown(payload))
 
 
 def my_usage(
@@ -338,6 +393,7 @@ def my_usage(
         raise ValueError("name at least one cluster")
     if period == "week":
         _refuse_weeks(statistic)
+    _refuse_too_many_periods(period, statistic, *_days(period, start, end, today))
     resource_ids = {cluster: resources.resource_id(cluster) for cluster in dict.fromkeys(clusters)}
 
     unit = UNITS.get(period)
@@ -383,12 +439,15 @@ def my_usage(
         kept, empty = _with_values(kept, series)
         others += empty
         series = {name: series[name] for name, _ in kept}
+        payload = chart("resource", own, others, series=series)
+        drawn = _drawn(series, payload)
         period_rows = [row for name, value in kept
-                       for row in _period_rows([(name, value)], series, "none", statistic, unit, first, last, cluster=name)]
+                       for row in _period_rows([(name, value)], series, "none", statistic, unit, first, last, cluster=name,
+                                               drawn=drawn)]
         if others:
             notes.append(_left_out(others))
         return UsageAnswer(period_rows, fresh, None, "; ".join(notes), last, unit=unit, start=first,
-                           others_count=others, chart=chart("resource", own, others, series=series))
+                           others_count=others, chart=_shown(payload))
 
     if unit is None:
         bars = None
@@ -396,7 +455,8 @@ def my_usage(
             (cluster, rs), = found.items()
             groups = aggregate_values(rs, group_by, statistic)
             kept = groups[:MAX_USAGE_ROWS]
-            bars = chart(group_by, own + [f"on {cluster}"], len(groups) - len(kept), categories=kept)
+            bars = chart(group_by, own + [f"on {cluster}"], len(groups) - len(kept), categories=kept,
+                         **_bucket_order(client, realm, group_by))
         return UsageAnswer(rows, fresh, None, "; ".join(notes), end, chart=bars)
 
     period_rows, others_total, values = [], 0, None
@@ -415,10 +475,13 @@ def my_usage(
         kept, empty = _with_values(kept, got)
         others_total += empty
         series = {name: got[name] for name, _ in kept}
-        period_rows += _period_rows(kept, series, group_by, statistic, unit, first, last, cluster=cluster)
+        # Each cluster's text follows the chart that cluster's groups would draw.
+        payload = chart(group_by, own + [f"on {cluster}"], others_total, series=series)
+        period_rows += _period_rows(kept, series, group_by, statistic, unit, first, last, cluster=cluster,
+                                    drawn=_drawn(series, payload))
     if others_total:
         notes.append(_left_out(others_total))
     # Across several clusters there is no chart: their groups can't share one ranking.
-    lines = None if several else chart(group_by, own + [f"on {cluster}"], others_total, series=series)
+    lines = None if several else _shown(payload)
     return UsageAnswer(period_rows, fresh, None, "; ".join(notes), last, unit=unit, start=first,
                        others_count=others_total, chart=lines)

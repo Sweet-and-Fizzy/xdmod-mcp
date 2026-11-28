@@ -303,6 +303,9 @@ class DemoEnv:
         self.fresh: dict[str, str] = {}  # resource ID -> the last day its freshness probe finds jobs
         self.stop: dict[str, str] = {}  # series name -> the last day the usage timeseries keeps for it
         self.range_counts: dict[str, str] = {}  # resource name -> its started_job_count over the range
+        # Job counts by job size, in the order the aggregate gives them: by value, not by bucket,
+        # and with no "2" bucket. XDMoD's bucket order is get_dimension's (get_dimension_jobsize.json).
+        self.buckets: list[tuple[str, str]] = [("5 - 8", "420"), ("1", "70"), ("9 - 16", "20"), ("3 - 4", "7")]
         self.tmp_path = tmp_path
         self.site = Site(url="https://xdmod.example", name="Demo", clusters={"hpc": "hpc", "owens": "frearson"},
                          xdmod_time_zone="America/New_York")
@@ -321,6 +324,8 @@ class DemoEnv:
         if p.get("operation") == "get_dw_descripter":
             return httpx.Response(200, text=fixture("get_dw_descripter.json"))
         if p.get("operation") == "get_dimension":
+            if p.get("dimension_id") == "jobsize":
+                return httpx.Response(200, text=fixture("get_dimension_jobsize.json"))
             if p.get("dimension_id") == "queue":
                 queues = self.queues or [("q1", "cpu", 0), ("q2", "gpu", 0), ("q3", "debug", 0)]
                 return httpx.Response(200, json={"data": [{"id": i, "name": n} for i, n, _ in queues]})
@@ -360,6 +365,9 @@ class DemoEnv:
             return httpx.Response(200, text=fixture(f"get_data_{'timeseries' if timeseries else 'aggregate'}_empty.json"))
         if self.queues is not None and group_by == "queue" and not user:
             return httpx.Response(200, json=self._queue_answer(p, timeseries))
+        if group_by == "jobsize" and not timeseries:
+            return httpx.Response(200, json={"success": True,
+                                             "records": [{"jobsize": n, statistic: v} for n, v in self.buckets]})
         resource = DEMO_RESOURCES.get(p.get("resource_filter", ""), "hpc")
         if statistic == "total_cpu_hours" and user and group_by == "none":
             hours = {"hpc": "120.5", "frearson": "80.25"}[resource]

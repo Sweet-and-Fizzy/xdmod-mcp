@@ -111,10 +111,33 @@ def gap_empty_periods(series: dict[str, dict[str, float]], counts: dict[str, dic
 
 
 def period_values(values: dict[str, float], periods: list[str], statistic: str) -> list[float | None]:
-    """The values at each period, as the text gives them: a total's empty period is 0,
-    an average's is unknown (rule 1)."""
-    empty = 0 if measure_kind(statistic) == "total" else None
-    return [values.get(p, empty) for p in periods]
+    """The values at each period, as the text gives them when there is no chart to follow: a total's
+    empty period is 0 up to the series' last value and unknown after it, since the data may not be
+    loaded yet; an average's is unknown (rule 1)."""
+    total = measure_kind(statistic) == "total"
+    last = max(values, default="")
+    return [values.get(p, 0 if total and p <= last else None) for p in periods]
+
+
+def drawn_values(payload: dict) -> list[dict[str, float | None]]:
+    """Each timeseries series' value at each period start as a client draws it, in the payload's
+    series order, so the text says what the chart shows. This is xdmod-charts' `toView` fill: a
+    total's missing period is 0 only up to that series' own last value and never past
+    `data_through`; anything else missing stays unknown."""
+    zero = payload["measure"]["missing"] == "zero"
+    through = payload.get("data_through")
+    out = []
+    for s in payload.get("series") or []:
+        points = s["points"]
+        last = max((i for i, p in enumerate(points) if p["value"] is not None), default=-1)
+        values = {}
+        for i, p in enumerate(points):
+            value = p["value"]
+            if value is None and zero and i <= last and not (through and p["start"][:10] > through):
+                value = 0
+            values[p["start"]] = value
+        out.append(values)
+    return out
 
 
 def to_builder_input(
@@ -123,6 +146,7 @@ def to_builder_input(
     others_count: int, link: str | None, instance: dict | None, time_zone: str | None,
     series: dict[str, dict[str, float]] | None = None, categories: list[tuple[str, float | None]] | None = None,
     latest_data_day: str | None = None, resource_days: dict | None = None,
+    dimension_order: list[str] | None = None, dimension_complete: bool | None = None,
 ) -> dict:
     """A BuilderInput for a timeseries (`series`, with `unit`) or an aggregate (`categories`).
     The groups are already ranked and cut; `others_count` is how many were left out.
@@ -147,4 +171,8 @@ def to_builder_input(
         out["series"] = [{"name": name, "values": values} for name, values in series.items() if values]
     else:
         out["categories"] = [{"name": name, "value": value} for name, value in categories or []]
+        if dimension_order:
+            # Rule 6: the buckets in XDMoD's order, and whether that is all of them.
+            out["dimension_order"] = list(dimension_order)
+            out["dimension_complete"] = bool(dimension_complete)
     return out

@@ -155,6 +155,20 @@ class Client:
         })
         return data.get("data", [])
 
+    def dimension_order(self, realm: str, dimension: str) -> tuple[list[str], bool]:
+        """A dimension's value names in XDMoD's own order, which for a bucketed dimension such as
+        jobsize is bucket order, and whether that is every value (XDMoD's totalCount)."""
+        data = self._json(_METRIC_EXPLORER, {
+            "operation": "get_dimension", "dimension_id": dimension, "realm": realm,
+            "start": 0, "limit": 10000,
+        })
+        names = [str(v["name"]) for v in data.get("data", []) if v.get("name") is not None]
+        try:
+            complete = int(data["totalCount"]) <= len(names)
+        except (KeyError, TypeError, ValueError):
+            complete = False
+        return names, complete
+
     def descriptor(self) -> dict:
         return self._json(_METRIC_EXPLORER, {"operation": "get_dw_descripter"})
 

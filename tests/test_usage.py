@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -350,3 +350,139 @@ def test_an_averages_range_value_is_no_value_when_nothing_was_counted(demo):
     assert all(r.url.params["username_filter"] == "jesse" for r in demo.data_requests
                if r.url.params["statistic"] == "started_job_count" and "username_filter" in r.url.params)
     assert my.rows
+
+
+# -- final review fixes -------------------------------------------------------------
+
+def drawn(chart: dict) -> dict:
+    """Each series' values as a client's toView draws them (xdmod-charts src/view.ts): a total's
+    missing period is 0 only up to the series' own last value and never past data_through;
+    otherwise it stays missing."""
+    through = chart["data_through"]
+    out = {}
+    for s in chart["series"]:
+        points = s["points"]
+        last = max((i for i, p in enumerate(points) if p["value"] is not None), default=-1)
+        values = {}
+        for i, p in enumerate(points):
+            v = p["value"]
+            if v is None and chart["measure"]["missing"] == "zero" and i <= last and not (through and p["start"] > through):
+                v = 0
+            values[p["start"]] = v
+        out[s["name"]] = values
+    return out
+
+
+def test_a_totals_periods_after_xdmods_latest_day_have_no_value_in_text_as_in_the_chart(demo):
+    demo.fresh = {"13": "2026-11-22", "1": "2026-11-22"}
+    answer = site_usage(*demo.site_args(end=date(2026, 11, 28)), period="day")
+    assert answer.chart["data_through"] == "2026-11-22"
+    groups = by_group(answer)
+    for day in ("2026-11-23", "2026-11-26", "2026-11-28"):
+        assert groups["hpc"]["periods"][day] is None and groups["frearson"]["periods"][day] is None
+    chart = drawn(answer.chart)
+    for name, group in groups.items():
+        assert {p: v for p, v in group["periods"].items() if p in chart[name]} == chart[name]
+
+
+def test_a_series_that_ends_early_has_no_value_in_text_after_the_chart_stops_it(demo):
+    demo.stop = {"frearson": "2026-11-15"}
+    demo.fresh = {"13": "2026-11-22", "1": "2026-11-18"}
+    answer = site_usage(*demo.site_args(), period="day")
+    frearson = by_group(answer)["frearson"]["periods"]
+    assert [frearson[d] for d in ("2026-11-15", "2026-11-16", "2026-11-18", "2026-11-19", "2026-11-22")] == [2, 0, 0, None, None]
+    chart = drawn(answer.chart)
+    assert frearson == chart["frearson"]
+
+
+def test_a_group_that_ends_early_has_no_value_after_its_last_value_as_in_the_chart(demo):
+    # Queues are not resources, so no probe says how far a queue's data goes (rule 4).
+    demo.stop = {"cpu": "2026-11-05"}
+    answer = my_usage(*demo.args(clusters=["hpc"], group_by="queue"), period="day")
+    cpu = by_group(answer, "queue")["cpu"]["periods"]
+    assert answer.chart is not None
+    assert cpu == drawn(answer.chart)["cpu"]
+    assert all(v is None for p, v in cpu.items() if p > "2026-11-05")
+
+
+def test_text_without_a_chart_still_has_no_value_after_a_series_ends(demo):
+    demo.stop = {"cpu": "2026-11-05"}
+    answer = my_usage(*demo.args(group_by="queue"), period="day")
+    assert answer.chart is None
+    cpu = [row for row in answer.rows if row.get("queue") == "cpu" and row.get("period")]
+    after = [row["job_count"] for row in cpu if row["period"] > "2026-11-05"]
+    assert after and all(v is None for v in after)
+
+
+def test_any_builder_error_drops_only_the_chart_and_logs_once(demo, monkeypatch, caplog):
+    import xdmod_mcp.usage as usage_module
+
+    def broken(_):
+        raise KeyError("points")
+
+    monkeypatch.setattr(usage_module, "build_chart", broken)
+    for period in ("total", "day"):
+        caplog.clear()
+        answer = site_usage(*demo.site_args(), period=period)
+        assert answer.chart is None and answer.rows
+        assert len([r for r in caplog.records if "no chart" in r.getMessage()]) == 1
+
+
+def test_a_duplicate_period_from_xdmod_still_fails_the_call(demo, monkeypatch):
+    import xdmod_mcp.usage as usage_module
+
+    def twice(_):
+        raise ValueError("XDMoD sent two values for 2026-11-02 in hpc")
+
+    monkeypatch.setattr(usage_module, "timeseries_values", twice)
+    with pytest.raises(ValueError, match="two values"):
+        site_usage(*demo.site_args(), period="day")
+
+
+@pytest.mark.parametrize("period,start,coarser", [
+    ("day", date(2025, 10, 23), "week or month"),
+    ("week", date(2021, 11, 1), "month"),
+])
+def test_too_many_periods_are_refused_with_a_coarser_period_named(demo, period, start, coarser):
+    for call in (lambda: site_usage(*demo.site_args(start=start, end=date(2026, 11, 28)), period=period),
+                 lambda: my_usage(*demo.args(start=start, end=date(2026, 11, 28)), period=period)):
+        with pytest.raises(ValueError, match=f"ask by {coarser}"):
+            call()
+    assert demo.data_requests == []
+
+
+def test_the_most_periods_allowed_are_answered(demo):
+    from xdmod_mcp.usage import MAX_PERIODS
+
+    days = MAX_PERIODS["day"]
+    answer = site_usage(*demo.site_args(start=date(2026, 11, 28) - timedelta(days=days - 1), end=date(2026, 11, 28)),
+                        period="day")
+    assert answer.rows
+
+
+def test_an_ordered_dimension_draws_its_buckets_in_xdmods_order(demo):
+    answer = site_usage(*demo.site_args(group_by="jobsize"))
+    chart = answer.chart
+    assert chart["dimension"] == {"name": "jobsize", "ordered": True}
+    # get_dimension's order, with the bucket XDMoD left out of a total filled as 0 (rule 6).
+    assert [(c["name"], c["value"]) for c in chart["categories"]] == [
+        ("1", 70), ("2", 0), ("3 - 4", 7), ("5 - 8", 420), ("9 - 16", 20),
+        ("17 - 32", 0), ("33 - 64", 0), ("65 - 128", 0), ("129 - 256", 0), ("257 - 512", 0),
+    ]
+    mine = my_usage(*demo.args(clusters=["hpc"], group_by="jobsize")).chart
+    assert [c["name"] for c in mine["categories"]][:3] == ["1", "2", "3 - 4"]
+
+
+def test_an_ordered_dimension_whose_order_lookup_fails_keeps_xdmods_order(demo, monkeypatch):
+    def fail(*_):
+        raise RuntimeError("XDMoD returned HTTP 500")
+
+    monkeypatch.setattr(type(demo.client), "dimension_order", fail)
+    chart = site_usage(*demo.site_args(group_by="jobsize")).chart
+    assert [c["name"] for c in chart["categories"]] == ["5 - 8", "1", "9 - 16", "3 - 4"]
+
+
+def test_an_averages_buckets_are_ordered_but_not_filled(demo):
+    demo.buckets = [("5 - 8", "2.5"), ("1", "0.5")]
+    chart = site_usage(*demo.site_args(group_by="jobsize", statistic="avg_wallduration_hours")).chart
+    assert [c["name"] for c in chart["categories"]] == ["1", "5 - 8"]

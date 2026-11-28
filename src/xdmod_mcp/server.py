@@ -44,7 +44,7 @@ from xdmod_mcp.jobs import MAX_RECENT_DAYS, NoIdentityError, find_job, recent_jo
 from xdmod_mcp.names import Ambiguous, NoMatch
 from xdmod_mcp.resources import Resources, UnknownCluster
 from xdmod_mcp.chart_input import MAX_SERIES
-from xdmod_mcp.usage import MAX_USAGE_ROWS, UsageAnswer, my_usage, site_usage
+from xdmod_mcp.usage import MAX_PERIODS, MAX_USAGE_ROWS, UsageAnswer, my_usage, site_usage
 
 log = logging.getLogger("xdmod_mcp.server")
 
@@ -545,7 +545,9 @@ def build_server(
                                examples=["2026-11-24"])]
     Period = Annotated[Literal["total", "day", "week", "month"], Field(
         description="total (the default) gives one value per row for the whole range; day, week or month also "
-                    "gives each row's value in every period. Weeks start Monday and are only for totals.",
+                    f"gives each row's value in every period, at most {MAX_PERIODS['day']} days, {MAX_PERIODS['week']} weeks "
+                    f"or {MAX_PERIODS['month']} months. "
+                    "Weeks start Monday and are only for totals.",
     )]
 
     def resource_names() -> Callable[[str], str]:
