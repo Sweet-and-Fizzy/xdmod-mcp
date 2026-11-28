@@ -12,7 +12,7 @@ license = { file = "LICENSE" }
 dependencies = ["httpx", "mcp>=2.3,<3"]
 
 [project.optional-dependencies]
-test = ["pytest", "requests"]
+test = ["jsonschema", "pytest", "requests"]
 eval = ["pyyaml", "requests"]
 
 [project.scripts]
@@ -30,4 +30,4 @@ markers = ["live: runs against a real Open XDMoD (set XDMOD_URL); deselected by 
 addopts = "-m 'not live'"
 
 [tool.setuptools.package-data]
-xdmod_mcp = ["descriptions.toml"]
+xdmod_mcp = ["descriptions.toml", "xdmod_charts/VERSION", "xdmod_charts/*/*.json", "xdmod_charts/*/*.md"]
