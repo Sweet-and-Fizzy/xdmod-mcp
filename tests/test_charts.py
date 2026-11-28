@@ -24,11 +24,20 @@ def comparable(payload: dict) -> dict:
     return out
 
 
-def weekly(start: str, end: str, values: dict[str, float], today: str = "2026-11-27") -> dict:
+def build(input: dict) -> dict:
+    """build_chart, with every payload held to the vendored schema."""
+    payload = build_chart(input)
+    jsonschema.Draft202012Validator(SCHEMA).validate(payload)
+    return payload
+
+
+def weekly(
+    start: str, end: str, values: dict[str, float], today: str = "2026-11-27", statistic: str = "total_cpu_hours"
+) -> dict:
     return {
         "request": {
             "realm": "Jobs",
-            "statistic": "total_cpu_hours",
+            "statistic": statistic,
             "group_by": "queue",
             "dataset_type": "timeseries",
             "start_date": start,
@@ -61,23 +70,18 @@ def test_there_are_py_fixtures():
 @pytest.mark.parametrize("name", FIXTURES)
 def test_every_shared_fixture_for_py_builds_to_its_expected_payload(name):
     fx = FIXTURES[name]
-    assert comparable(build_chart(fx["input"])) == comparable(fx["expected"])
-
-
-@pytest.mark.parametrize("name", FIXTURES)
-def test_every_built_payload_validates_against_the_vendored_schema(name):
-    jsonschema.Draft202012Validator(SCHEMA).validate(build_chart(FIXTURES[name]["input"]))
+    assert comparable(build(fx["input"])) == comparable(fx["expected"])
 
 
 def test_warnings_carry_xdmod_mcps_own_text():
-    payload = build_chart(FIXTURES["warnings-all-three.json"]["input"])
+    payload = build(FIXTURES["warnings-all-three.json"]["input"])
     texts = [w["text"] for w in payload["warnings"]]
     assert len(texts) == 3 and all(texts)
     assert not any("ACE" in t or "ACCESS" in t for t in texts)
 
 
 def test_weeks_start_on_monday_and_a_range_starting_wednesday_counts_from_the_monday_before():
-    payload = build_chart(weekly("2026-10-07", "2026-10-20", {"2026-10-07": 1}))
+    payload = build(weekly("2026-10-07", "2026-10-20", {"2026-10-07": 1}))
     assert payload["unit"] == "Week"
     assert payload["counted"] == {"start": "2026-10-05", "end": "2026-10-25"}
     starts = [p["start"] for p in payload["series"][0]["points"]]
@@ -87,13 +91,35 @@ def test_weeks_start_on_monday_and_a_range_starting_wednesday_counts_from_the_mo
 
 def test_a_week_summed_from_days_equals_the_sum_of_its_seven_daily_values():
     days = {f"2026-10-{d:02d}": v for d, v in zip(range(5, 12), [1.5, 2, 0, 4.25, 3, 0.5, 6])}
-    payload = build_chart(weekly("2026-10-05", "2026-10-11", days))
+    payload = build(weekly("2026-10-05", "2026-10-11", days))
     assert payload["series"][0]["points"] == [{"start": "2026-10-05", "value": sum(days.values())}]
 
 
 def test_a_day_off_the_week_grid_is_an_error():
     with pytest.raises(ValueError):
-        build_chart(weekly("2026-10-05", "2026-10-11", {"2026-10-12": 1}))
+        build(weekly("2026-10-05", "2026-10-11", {"2026-10-12": 1}))
+
+
+@pytest.mark.parametrize("statistic", ["avg_wallduration_hours", "active_person_count", "allocated_su", "new_thing_rate"])
+def test_a_statistic_that_is_not_additive_is_refused_in_weeks(statistic):
+    with pytest.raises(ValueError, match="weeks"):
+        build(weekly("2026-10-05", "2026-10-11", {"2026-10-05": 2.0, "2026-10-06": 4.0}, statistic=statistic))
+
+
+def test_weeks_end_at_the_week_containing_today_when_the_range_runs_past_it():
+    payload = build(weekly("2026-11-16", "2026-12-20", {"2026-11-16": 1, "2026-11-26": 2}, today="2026-11-27"))
+    assert payload["requested"] == {"start": "2026-11-16", "end": "2026-12-20"}
+    assert payload["counted"] == {"start": "2026-11-16", "end": "2026-11-29"}
+    assert [p["start"] for p in payload["series"][0]["points"]] == ["2026-11-16", "2026-11-23"]
+    assert payload["last_period_incomplete"] is True
+
+
+def test_an_instance_without_an_https_url_is_left_out():
+    input = weekly("2026-10-05", "2026-10-11", {"2026-10-05": 1})
+    input["instance"] = {"name": "Test XDMoD", "url": "http://xdmod.example"}
+    assert "instance" not in build(input)
+    input["instance"] = {"name": "Test XDMoD", "url": "https://xdmod.example"}
+    assert build(input)["instance"] == {"name": "Test XDMoD", "url": "https://xdmod.example"}
 
 
 def test_is_additive_reads_the_shared_statistics():

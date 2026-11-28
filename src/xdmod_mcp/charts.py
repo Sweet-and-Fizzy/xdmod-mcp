@@ -172,8 +172,10 @@ def build_chart(input: dict) -> dict:
     }
     if input.get("time_zone"):
         payload["time_basis"] = {"zone": input["time_zone"]}
-    if input.get("instance"):
-        payload["instance"] = input["instance"]
+    # Rule 12: an instance is emitted only with an https url.
+    instance = input.get("instance")
+    if instance and instance["url"].startswith("https:"):
+        payload["instance"] = instance
     resource_days = input.get("resource_days") if group_by == "resource" else None
 
     if request["dataset_type"] == "timeseries":
@@ -187,7 +189,15 @@ def build_chart(input: dict) -> dict:
 def _timeseries(payload: dict, input: dict, kind: str, resource_days: dict | None) -> None:
     request = input["request"]
     unit = effective_unit(request.get("unit"), request["start_date"], request["end_date"])
-    starts = period_starts(unit, request["start_date"], request["end_date"])
+    end = request["end_date"]
+    if unit == "Week":
+        # Rule 8: only additive statistics are summed into weeks, and the fetch stops at today.
+        if not is_additive(request["statistic"]):
+            raise ValueError(
+                f"weeks are only for statistics that add up across days; {request['statistic']} does not"
+            )
+        end = min(end[:10], input["today"])
+    starts = period_starts(unit, request["start_date"], end)
     if not starts:
         raise ValueError(f"No periods between {request['start_date']} and {request['end_date']}")
     grid = set(starts)
