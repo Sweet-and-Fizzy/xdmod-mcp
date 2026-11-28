@@ -203,7 +203,7 @@ def _timeseries(payload: dict, input: dict, kind: str, resource_days: dict | Non
     grid = set(starts)
     series = []
     for s in input.get("series") or []:
-        values = _weeks_from_days(s["values"]) if unit == "Week" else s["values"]
+        values = weeks_from_days(s["values"]) if unit == "Week" else s["values"]
         if not set(values) <= grid:
             raise ValueError(f"XDMoD periods don't match the {unit} grid")
         series.append({"name": _strip_rank(s["name"]), "points": [{"start": t, "value": values.get(t)} for t in starts]})
@@ -225,7 +225,7 @@ def _timeseries(payload: dict, input: dict, kind: str, resource_days: dict | Non
     _mark_early_series(payload, unit, kind, resource_days)
 
 
-def _weeks_from_days(days: dict[str, float]) -> dict[str, float]:
+def weeks_from_days(days: dict[str, float]) -> dict[str, float]:
     """XDMoD's daily values summed into weeks starting Monday. A week with no day stays missing."""
     weeks: dict[str, float] = {}
     for day in sorted(days):

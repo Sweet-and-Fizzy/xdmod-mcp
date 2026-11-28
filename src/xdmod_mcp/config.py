@@ -24,6 +24,7 @@ class Site:
     cache_dir: Path = Path("~/.cache/xdmod-mcp").expanduser()
     job_window_days: int = 30
     max_raw_rows: int = 50000
+    xdmod_time_zone: str | None = None  # the zone XDMoD's days are in, stated on charts
 
     def __post_init__(self):
         for key in ("job_window_days", "max_raw_rows"):
@@ -36,7 +37,7 @@ class Site:
 
 _KEYS = {
     "url", "name", "token_file", "trusted_unix_user", "clusters",
-    "cache_dir", "job_window_days", "max_raw_rows",
+    "cache_dir", "job_window_days", "max_raw_rows", "xdmod_time_zone",
 }
 
 
@@ -86,4 +87,6 @@ def load_site(path: Path) -> Site:
     for key in ("job_window_days", "max_raw_rows"):
         if key in table:
             kwargs[key] = _typed(table, key, int, "an integer")
+    if "xdmod_time_zone" in table:
+        kwargs["xdmod_time_zone"] = _typed(table, "xdmod_time_zone", str, "a string")
     return Site(**kwargs)

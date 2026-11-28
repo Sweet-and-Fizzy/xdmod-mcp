@@ -43,12 +43,12 @@ from xdmod_mcp.identity import Identity
 from xdmod_mcp.jobs import MAX_RECENT_DAYS, NoIdentityError, find_job, recent_jobs
 from xdmod_mcp.names import Ambiguous, NoMatch
 from xdmod_mcp.resources import Resources, UnknownCluster
-from xdmod_mcp.usage import UsageAnswer, my_usage, site_usage
+from xdmod_mcp.chart_input import MAX_SERIES
+from xdmod_mcp.usage import MAX_USAGE_ROWS, UsageAnswer, my_usage, site_usage
 
 log = logging.getLogger("xdmod_mcp.server")
 
 MAX_JOBS = 50
-MAX_USAGE_ROWS = 100
 # 25,000 tokens at about four characters a token.
 MAX_TEXT_CHARS = 100_000
 DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
@@ -224,11 +224,18 @@ def _clip(text: str) -> str:
 
 
 def _result(model, concise: str, detailed: str, response_format: str) -> CallToolResult:
-    """Readable text first; in detailed form the full structured result follows as JSON."""
+    """Readable text first; in detailed form the full structured result follows as JSON.
+
+    A usage chart is only in the structured content, for the client to draw: the JSON text
+    leaves it out, so its data never reaches the model's context. An answer with no chart
+    has no chart field."""
     content = [TextContent(type="text", text=_clip(detailed if response_format == "detailed" else concise))]
     if response_format == "detailed":
-        content.append(TextContent(type="text", text=model.model_dump_json()))
-    return CallToolResult(content=content, structured_content=model.model_dump(mode="json"))
+        content.append(TextContent(type="text", text=model.model_dump_json(exclude={"chart"})))
+    structured = model.model_dump(mode="json")
+    if structured.get("chart", "") is None:
+        del structured["chart"]
+    return CallToolResult(content=content, structured_content=structured)
 
 
 def _day(value: str, label: str) -> date:
@@ -330,22 +337,28 @@ def _usage(answer: UsageAnswer, statistic: str, group_by: str, names: Callable[[
             value = None if raw in (None, "") else float(str(raw).replace(",", ""))
         except ValueError:
             value = None
-        rows.append(UsageRow(cluster=cluster, group=group, value=value,
+        rows.append(UsageRow(cluster=cluster, group=group, period=row.get("period"), value=value,
                              label=" / ".join(filter(None, [cluster, group])) or "all"))
     notes = [answer.note] if answer.note else []
+    fresh = [Freshness(resource=names(rid), through=day) for rid, day in answer.fresh_through.items()]
+    if answer.unit:
+        # A period answer is already cut to the groups its chart shows; the note says how many were left out.
+        return Usage(statistic=statistic, rows=rows, truncated=answer.others_count > 0, freshness=fresh,
+                     chart_link=answer.chart_link, note="; ".join(notes), chart=answer.chart)
     truncated = len(rows) > MAX_USAGE_ROWS
     if truncated:
         notes.append(f"only the first {MAX_USAGE_ROWS} of {len(rows)} rows are listed; narrow the request with {narrow}")
-    fresh = [Freshness(resource=names(rid), through=day) for rid, day in answer.fresh_through.items()]
     return Usage(statistic=statistic, rows=rows[:MAX_USAGE_ROWS], truncated=truncated, freshness=fresh,
-                 chart_link=answer.chart_link, note="; ".join(notes))
+                 chart_link=answer.chart_link, note="; ".join(notes), chart=answer.chart)
 
 
 def _usage_texts(usage: Usage, heading: str) -> tuple[str, str]:
     def render(detailed: bool) -> str:
         lines = [heading]
         for row in usage.rows:
-            if detailed:
+            if row.period:
+                lines.append(f"    {row.period}: {_number(row.value)}")
+            elif detailed:
                 lines.append(f"  {row.label}: {usage.statistic}: {_number(row.value)} "
                              f"(cluster: {row.cluster}; group: {row.group})")
             else:
@@ -360,6 +373,11 @@ def _usage_texts(usage: Usage, heading: str) -> tuple[str, str]:
         return "\n".join(lines)
 
     return render(False), render(True)
+
+
+def _usage_heading(answer: UsageAnswer, what: str, period: str, first: date, last: date) -> str:
+    by = "" if period == "total" else f", by {period}"
+    return f"{what}{by}, {answer.start or first} to {answer.end or last}"
 
 
 def _catalog_texts(catalog: Catalog, answer: answers.Catalog, site_name: str) -> tuple[str, str]:
@@ -422,7 +440,11 @@ SITE_USAGE = (
     "`filters` optionally narrows the result and maps a group-by to a name, such as {\"queue\": \"gpu\"}; "
     "names are matched to XDMoD's own. A name that matches several comes back as an error listing the "
     "candidates, and one that matches nothing comes back as an error saying so. "
-    "At most 100 rows are listed, and the answer says when there were more. "
+    "`period` is total (the default) for one value per row over the whole range, or day, week or month to "
+    f"add each row's value in every period; by period, only the top {MAX_SERIES} rows by their value over the range are "
+    "given, and the answer says how many more were left out. Weeks start Monday and count whole weeks, and "
+    "are offered only for totals such as core-hours or jobs, not averages. "
+    "At most 100 rows are listed for a total, and the answer says when there were more. "
     "response_format detailed adds every field and the full result as JSON."
 )
 
@@ -469,7 +491,10 @@ MY_USAGE = (
     "It only answers about the signed-in user, never other users, and data from the last day or so may not "
     "be loaded yet. "
     "This version has no job performance data such as CPU efficiency or memory over time. "
-    "At most 100 rows are listed, and the answer says when there were more. "
+    "`period` is total (the default), or day, week or month to add each row's value in every period; by "
+    f"period, only the top {MAX_SERIES} rows of each cluster by their value over the range are given, and the answer says "
+    "how many more were left out. Weeks start Monday and are offered only for totals, not averages. "
+    "At most 100 rows are listed for a total, and the answer says when there were more. "
     "response_format detailed adds every field and the full result as JSON."
 )
 
@@ -518,6 +543,10 @@ def build_server(
                                  examples=["2026-11-01"])]
     End = Annotated[str, Field(description="Last day, as YYYY-MM-DD.", pattern=DATE_PATTERN,
                                examples=["2026-11-24"])]
+    Period = Annotated[Literal["total", "day", "week", "month"], Field(
+        description="total (the default) gives one value per row for the whole range; day, week or month also "
+                    "gives each row's value in every period. Weeks start Monday and are only for totals.",
+    )]
 
     def resource_names() -> Callable[[str], str]:
         by_id = {str(v["id"]): str(v["name"]) for v in client.public.dimension_values("Jobs", "resource")}
@@ -570,16 +599,18 @@ def build_server(
             description="Optional: narrows the result. Maps a group-by ID to a name, such as {\"queue\": \"gpu\"}.",
             examples=[{"queue": "gpu"}],
         )] = None,
+        period: Period = "total",
         response_format: Format = "concise",
     ) -> Annotated[CallToolResult, Usage]:
         def work(search: Search) -> CallToolResult:
             catalog = load_catalog(client, cache)
             first, last = _day(start, "start"), _day(end, "end")
-            answer = site_usage(client, catalog, realm, statistic, group_by, first, last, filters or {}, site, today(), cache)
+            answer = site_usage(client, catalog, realm, statistic, group_by, first, last, filters or {}, site, today(), cache,
+                                period=period)
             if catalog.note:
                 answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
             usage = _usage(answer, statistic, group_by, resource_names(), "a filter, a shorter period or a different group-by")
-            heading = f"{statistic} by {group_by}, {first} to {answer.end or last}, across the site:"
+            heading = _usage_heading(answer, f"{statistic} by {group_by}", period, first, last) + ", across the site:"
             return _result(usage, *_usage_texts(usage, heading), response_format)
 
         return await _in_thread(ctx, work)
@@ -680,6 +711,7 @@ def build_server(
                 description="Optional: the clusters to report, each a name from describe_xdmod; defaults to all.",
                 examples=[[cluster_example]],
             )] = None,
+            period: Period = "total",
             response_format: Format = "concise",
         ) -> Annotated[CallToolResult, Usage]:
             def work(search: Search) -> CallToolResult:
@@ -687,12 +719,12 @@ def build_server(
                 first, last = _day(start, "start"), _day(end, "end")
                 answer = my_usage(
                     client, catalog, resources, identity, list(site.clusters) if clusters is None else list(clusters),
-                    realm, statistic, group_by, first, last, today(), cache,
+                    realm, statistic, group_by, first, last, today(), cache, period=period, site=site,
                 )
                 if catalog.note:
                     answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
                 usage = _usage(answer, statistic, group_by, resource_names(), "fewer clusters, a shorter period or a different group-by")
-                heading = f"Your {statistic} by {group_by}, {first} to {answer.end or last}:"
+                heading = _usage_heading(answer, f"Your {statistic} by {group_by}", period, first, last) + ":"
                 return _result(usage, *_usage_texts(usage, heading), response_format)
 
             return await _in_thread(ctx, work)

@@ -284,3 +284,112 @@ def tz(monkeypatch):
     yield use
     monkeypatch.undo()
     time.tzset()
+
+
+DEMO_RESOURCES = {"13": "hpc", "1": "frearson"}
+
+
+class DemoEnv:
+    """The recorded xdmod-11 answers for the demo cluster `hpc` and `frearson`, 2026-11-02 to 2026-11-22.
+
+    `queues`, when set, replaces site-wide usage by queue with that many synthetic queues, each
+    worth its position, so a ranking has more groups than a chart can show.
+    """
+
+    def __init__(self, tmp_path):
+        self.seen: list[httpx.Request] = []
+        self.empty = False
+        self.queues: list[tuple[str, str, int]] | None = None  # (id, name, value)
+        self.tmp_path = tmp_path
+        self.site = Site(url="https://xdmod.example", name="Demo", clusters={"hpc": "hpc", "owens": "frearson"},
+                         xdmod_time_zone="America/New_York")
+        self.today = date(2026, 11, 28)
+        self.cache = DiskCache(tmp_path, "demo")
+        self.client = Client("https://xdmod.example", "7.s", transport=httpx.MockTransport(self.serve))
+        self.catalog = load_catalog(self.client, self.cache)
+        self.resources = Resources(self.site, self.client)
+
+    def use_queues(self, count: int) -> None:
+        self.queues = [(f"q{n}", f"queue-{n:02d}", n) for n in range(1, count + 1)]
+
+    def serve(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append(request)
+        p = request.url.params
+        if p.get("operation") == "get_dw_descripter":
+            return httpx.Response(200, text=fixture("get_dw_descripter.json"))
+        if p.get("operation") == "get_dimension":
+            if p.get("dimension_id") == "queue":
+                queues = self.queues or [("q1", "cpu", 0), ("q2", "gpu", 0), ("q3", "debug", 0)]
+                return httpx.Response(200, json={"data": [{"id": i, "name": n} for i, n, _ in queues]})
+            return httpx.Response(200, text=fixture("get_dimension_resource_demo.json"))
+        timeseries = p.get("dataset_type") == "timeseries"
+        group_by, statistic, user = p.get("group_by"), p.get("statistic"), "username_filter" in p
+        if self.empty and not self._freshness_probe(request):
+            return httpx.Response(200, text=fixture(f"get_data_{'timeseries' if timeseries else 'aggregate'}_empty.json"))
+        if self.queues is not None and group_by == "queue" and not user:
+            return httpx.Response(200, json=self._queue_answer(p, timeseries))
+        resource = DEMO_RESOURCES.get(p.get("resource_filter", ""), "hpc")
+        if timeseries:
+            if statistic == "avg_waitduration_hours":
+                return httpx.Response(200, text=fixture("get_data_timeseries_day_resource_average.json"))
+            if user:
+                name = f"none_user_{resource}" if group_by == "none" else "queue_user"
+                return httpx.Response(200, text=fixture(f"get_data_timeseries_day_{name}.json"))
+            return httpx.Response(200, text=fixture("get_data_timeseries_day_resource_total.json"))
+        if statistic == "avg_waitduration_hours":
+            records = [{"resource": "frearson", statistic: "0.9"}, {"resource": "hpc", statistic: "0.6"}]
+            return httpx.Response(200, json={"success": True, "records": records})
+        if user:
+            name = f"none_user_{resource}" if group_by == "none" else "queue_user"
+            return httpx.Response(200, text=fixture(f"get_data_aggregate_{name}.json"))
+        return httpx.Response(200, text=fixture("get_data_aggregate_resource_demo.json"))
+
+    def _queue_answer(self, params, timeseries: bool) -> dict:
+        if not timeseries:
+            ranked = sorted(self.queues, key=lambda q: -q[2])
+            return {"success": True, "records": [{"queue": n, "job_count": str(v)} for _, n, v in ranked]}
+        wanted = params.get("queue_filter", "").split(",")
+        names = {i: n for i, n, _ in self.queues}
+        columns = [{"header": "Day", "dataIndex": "day"}]
+        record = {"day": "2026-11-02"}
+        for n, qid in enumerate(wanted):
+            columns.append({"header": f"[{names[qid]}] Number of Jobs Ended", "dataIndex": f"dimension_column_{n}"})
+            record[f"dimension_column_{n}"] = "1"
+        return {"success": True, "records": [record], "columns": columns}
+
+    def _freshness_probe(self, request: httpx.Request) -> bool:
+        """The daily job counts over the last 60 days that say how recent a resource's data is."""
+        return request.url.params.get("start_date") == (self.today - timedelta(days=60)).isoformat()
+
+    @property
+    def timeseries_requests(self) -> list[httpx.Request]:
+        """The usage tools' own timeseries requests, without the freshness probes."""
+        return [r for r in self.seen if r.url.params.get("dataset_type") == "timeseries" and not self._freshness_probe(r)]
+
+    @property
+    def data_requests(self) -> list[httpx.Request]:
+        return [r for r in self.seen if r.url.params.get("operation") == "get_data"]
+
+    def site_args(self, filters: dict[str, str] | None = None, **overrides) -> tuple:
+        o = {"realm": "Jobs", "statistic": "job_count", "group_by": "resource",
+             "start": date(2026, 11, 2), "end": date(2026, 11, 22)}
+        o.update(overrides)
+        return (self.client, self.catalog, o["realm"], o["statistic"], o["group_by"], o["start"], o["end"],
+                filters or {}, self.site, self.today, self.cache)
+
+    def args(self, clusters=("hpc", "owens"), **overrides) -> tuple:
+        o = {"realm": "Jobs", "statistic": "job_count", "group_by": "none",
+             "start": date(2026, 11, 2), "end": date(2026, 11, 22)}
+        o.update(overrides)
+        return (self.client, self.catalog, self.resources, FixedIdentity("jesse"), list(clusters), o["realm"],
+                o["statistic"], o["group_by"], o["start"], o["end"], self.today, self.cache)
+
+    def server(self, identity=None):
+        from xdmod_mcp.server import build_server
+
+        return build_server(self.site, self.client, identity or FixedIdentity("jesse"), self.cache, lambda: self.today)
+
+
+@pytest.fixture
+def demo(tmp_path) -> DemoEnv:
+    return DemoEnv(tmp_path)

@@ -29,6 +29,7 @@ class Realm:
     dimensions: dict[str, str]  # id -> label
     description: str | None = None
     statistic_descriptions: dict[str, str | None] = field(default_factory=dict)
+    statistic_info: dict[str, str] = field(default_factory=dict)  # XDMoD's own descriptions, as HTML
 
 
 @dataclass
@@ -71,6 +72,7 @@ def _from_descriptor(descriptor: dict, local: dict) -> Catalog:
             statistic_descriptions={
                 s: mine.get("statistics", {}).get(s, {}).get("description") for s in stats
             },
+            statistic_info={s: m["info"] for s, m in r.get("metrics", {}).items() if isinstance(m.get("info"), str)},
         )
     return Catalog(realms, "xdmod")
 

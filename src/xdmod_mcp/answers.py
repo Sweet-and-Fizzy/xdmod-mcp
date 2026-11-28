@@ -103,6 +103,11 @@ class RecentJobs(BaseModel):
 class UsageRow(BaseModel):
     cluster: str | None = Field(description="The cluster the row is for, in my_usage; null in site_usage.")
     group: str | None = Field(description="The group-by value, such as a queue name; null when grouped by none.")
+    period: str | None = Field(
+        default=None,
+        description="The first day of the period the value is for, in an answer by day, week or month; "
+                    "null for the value over the whole range.",
+    )
     value: float | None
     label: str = Field(description="How the row is labeled in the text answer.")
 
@@ -114,6 +119,11 @@ class Usage(BaseModel):
     freshness: list[Freshness]
     chart_link: str | None = Field(description="A link to the same chart in the XDMoD web interface, when one exists.")
     note: str = ""
+    chart: dict | None = Field(
+        default=None,
+        description="A chart of the same rows, as an xdmod-charts ChartPayload version 1; absent when there is "
+                    "nothing worth drawing, such as a single value.",
+    )
 
 
 class Statistic(BaseModel):

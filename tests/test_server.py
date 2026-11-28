@@ -250,3 +250,59 @@ def test_a_job_missing_from_a_window_built_from_its_times_is_not_found(server_en
     text = call(user_server(server_env), "find_my_job", cluster="owens", job_id="9999999",
                 submitted_at="2016-12-29T10:00:00+00:00", started_at="2016-12-29T10:05:00+00:00", wallclock_seconds=3600)
     assert "Job 9999999 on owens was not found among your jobs." in text, text
+
+
+# -- usage by period and its chart ------------------------------------------------
+
+def test_text_rows_and_chart_series_are_the_same_groups_in_the_same_order(demo):
+    demo.use_queues(11)
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="queue",
+                 start="2026-11-02", end="2026-11-22", period="day")
+    assert not r.is_error, r.content[0].text
+    rows = r.structured_content["rows"]
+    groups = [row["group"] for row in rows if row["period"] is None]
+    series = [s["name"] for s in r.structured_content["chart"]["series"]]
+    assert groups == series == [f"queue-{n:02d}" for n in range(11, 3, -1)]
+    text = r.content[0].text
+    assert [text.index(f"  {g}: ") for g in groups] == sorted(text.index(f"  {g}: ") for g in groups)
+    assert "3 more groups left out" in text and r.structured_content["chart"]["others_count"] == 3
+    assert "2026-11-02: 1" in text and len([row for row in rows if row["period"]]) == 8 * 21
+
+
+def test_a_period_answer_is_not_cut_at_the_row_cap(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="resource",
+                 start="2026-08-01", end="2026-11-22", period="day")
+    assert not r.structured_content["truncated"] and len(r.structured_content["rows"]) > 100
+
+
+def test_a_weekly_average_is_a_tool_error(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="avg_waitduration_hours", group_by="resource",
+                 start="2026-11-02", end="2026-11-22", period="week")
+    assert r.is_error and "weeks are offered only for totals" in r.content[0].text
+
+
+def test_detailed_text_has_no_chart_field_but_structured_content_does(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="resource",
+                 start="2026-11-02", end="2026-11-22", period="week", response_format="detailed")
+    assert "chart" not in json.loads(r.content[1].text)
+    assert r.structured_content["chart"]["unit"] == "Week"
+
+
+def test_an_answer_without_a_chart_leaves_the_field_out(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="none",
+                 start="2026-11-02", end="2026-11-22")
+    assert "chart" not in r.structured_content
+
+
+def test_my_usage_chart_link_is_null(demo):
+    r = call_raw(demo.server(), "my_usage", realm="Jobs", statistic="job_count", group_by="none",
+                 start="2026-11-02", end="2026-11-22", period="day")
+    assert not r.is_error, r.content[0].text
+    assert r.structured_content["chart"]["link"] is None
+    assert [s["name"] for s in r.structured_content["chart"]["series"]] == ["owens", "hpc"]
+
+
+def test_usage_tools_take_a_period(demo):
+    for name in ("site_usage", "my_usage"):
+        prop = tool_schema(demo.server(), name)["properties"]["period"]
+        assert prop["enum"] == ["total", "day", "week", "month"] and prop["default"] == "total"

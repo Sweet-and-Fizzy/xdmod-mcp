@@ -35,7 +35,7 @@ trusted_unix_user = true
 owens = "frearson"
 ```
 
-`clusters` maps the cluster name users know to the resource name in XDMoD. `cache_dir` (default `~/.cache/xdmod-mcp`), `job_window_days` (default 30, the days `find_my_job` searches when no job times are given) and `max_raw_rows` (default 50000) are optional.
+`clusters` maps the cluster name users know to the resource name in XDMoD. `cache_dir` (default `~/.cache/xdmod-mcp`), `job_window_days` (default 30, the days `find_my_job` searches when no job times are given) and `max_raw_rows` (default 50000) are optional. `xdmod_time_zone`, such as `"America/New_York"`, is the zone XDMoD's days are counted in; when it is set, charts state it.
 
 ## Commands
 
@@ -48,6 +48,12 @@ With `--expect-user NAME` it also checks whose token it is. XDMoD will not say, 
 ## Tools
 
 `describe_xdmod` lists what can be asked and how recent each cluster's data is. `site_usage` gives site-wide usage and works without a token. `find_my_job`, `my_recent_jobs` and `my_usage` answer for the signed-in user only.
+
+## Usage by period, and charts
+
+`site_usage` and `my_usage` take `period`: `total` (the default) gives each row's value over the whole range, and `day`, `week` or `month` adds its value in every period. By period, the groups are ranked once by their value over the range and only the top 8 are given, the number of colours a chart can tell apart; the answer says how many more were left out. In `my_usage` across several clusters, each cluster's groups are ranked on their own. XDMoD has no weeks, so a week answer counts whole weeks from Monday to Sunday, cut at today, and sums XDMoD's days. Weeks are offered only for totals such as core-hours or jobs; an average or a distinct count can't be summed across days, so ask by day or month.
+
+An answer that is worth drawing also carries `chart` in its structured content, an [xdmod-charts](https://github.com/connectci-platform/xdmod-charts) `ChartPayload` version 1 built from the same rows in the same order, so the text and the chart never disagree. It is left out when there is nothing to draw, such as an empty range or a single value. A total draws ranked bars and a period draws lines. `my_usage` with no group-by draws one bar or line per cluster; with a group-by it charts one cluster's groups, and across several clusters it has no chart. The chart links to the XDMoD Usage tab only for an unfiltered `site_usage` answer. The JSON text of `response_format: "detailed"` leaves `chart` out, so the chart's data stays out of the model's context.
 
 ## Per-user answers
 

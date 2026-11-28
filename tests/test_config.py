@@ -48,3 +48,13 @@ def test_the_limits_are_checked_on_the_site_itself_and_60_days_is_allowed():
         Site(url="https://x", name="X", max_raw_rows=0)
     with pytest.raises(ConfigError, match="job_window_days"):
         Site(url="https://x", name="X", job_window_days=61)
+
+
+def test_xdmod_time_zone_is_optional_and_a_string(tmp_path):
+    assert load_site(FIXTURES / "site.toml").xdmod_time_zone is None
+    path = tmp_path / "site.toml"
+    path.write_text('[site]\nurl = "https://x"\nname = "X"\nxdmod_time_zone = "America/New_York"\n')
+    assert load_site(path).xdmod_time_zone == "America/New_York"
+    path.write_text('[site]\nurl = "https://x"\nname = "X"\nxdmod_time_zone = 5\n')
+    with pytest.raises(ConfigError, match="xdmod_time_zone"):
+        load_site(path)

@@ -125,3 +125,130 @@ def test_my_usage_refuses_a_realm_xdmod_would_not_narrow_to_the_user(usage_env):
     with pytest.raises(ValueError, match="username"):
         my_usage(*args)
     assert usage_env.seen == []
+
+
+# -- by period ---------------------------------------------------------------------
+
+def by_group(answer, key: str = "resource", statistic: str = "job_count") -> dict:
+    """Each group's range value and its per-period values, in the answer's order."""
+    out: dict = {}
+    for row in answer.rows:
+        key_value = row.get(key)
+        if row.get("period") is None:
+            out[key_value] = {"range": row[statistic], "periods": {}}
+        else:
+            out[key_value]["periods"][row["period"]] = row[statistic]
+    return out
+
+
+def test_weekly_totals_sum_monday_start_weeks_from_daily_values(demo):
+    answer = site_usage(*demo.site_args(start=date(2026, 11, 4), end=date(2026, 11, 18)), period="week")
+    sent = demo.timeseries_requests[0].url.params
+    assert (sent["start_date"], sent["end_date"], sent["aggregation_unit"]) == ("2026-11-02", "2026-11-22", "Day")
+    groups = by_group(answer)
+    assert list(groups) == ["hpc", "frearson"]
+    assert groups["hpc"] == {"range": 48, "periods": {"2026-11-02": 10, "2026-11-09": 26, "2026-11-16": 12}}
+    assert groups["frearson"]["periods"] == {"2026-11-02": 13, "2026-11-09": 14, "2026-11-16": 11}
+    chart = answer.chart
+    assert chart["unit"] == "Week" and chart["counted"] == {"start": "2026-11-02", "end": "2026-11-22"}
+    assert [p["value"] for p in chart["series"][0]["points"]] == [10, 26, 12]
+
+
+def test_a_week_ending_after_today_is_cut_at_today(demo):
+    demo.today = date(2026, 11, 19)
+    site_usage(*demo.site_args(start=date(2026, 11, 4), end=date(2026, 11, 19)), period="week")
+    assert demo.timeseries_requests[0].url.params["end_date"] == "2026-11-19"
+
+
+def test_a_weekly_average_is_refused_with_the_totals_only_message(demo):
+    with pytest.raises(ValueError) as e:
+        site_usage(*demo.site_args(statistic="avg_waitduration_hours"), period="week")
+    assert str(e.value) == (
+        "weeks are offered only for totals such as core-hours or jobs; avg_waitduration_hours is an average "
+        "or a distinct count, so ask by day or month"
+    )
+    with pytest.raises(ValueError, match="weeks are offered only for totals"):
+        my_usage(*demo.args(statistic="avg_waitduration_hours"), period="week")
+    assert demo.data_requests == []
+
+
+def test_timeseries_groups_are_the_top_n_by_range_value_with_others_count(demo):
+    demo.use_queues(11)
+    answer = site_usage(*demo.site_args(group_by="queue"), period="day")
+    top = [f"queue-{n:02d}" for n in range(11, 3, -1)]
+    assert list(by_group(answer, "queue")) == top
+    assert demo.timeseries_requests[0].url.params["queue_filter"] == ",".join(f"q{n}" for n in range(11, 3, -1))
+    assert answer.others_count == 3 and "3 more groups left out" in answer.note
+    assert [s["name"] for s in answer.chart["series"]] == top
+    assert answer.chart["others_count"] == 3 and answer.chart["has_more"] is True
+
+
+def test_an_averages_day_without_jobs_has_no_value_in_the_text(demo):
+    answer = site_usage(*demo.site_args(statistic="avg_waitduration_hours"), period="day")
+    groups = by_group(answer, statistic="avg_waitduration_hours")
+    assert list(groups) == ["frearson", "hpc"]
+    assert groups["frearson"]["periods"]["2026-11-02"] is None and groups["hpc"]["periods"]["2026-11-08"] is None
+    assert answer.chart["measure"]["missing"] == "gap"
+
+
+def test_a_totals_day_without_jobs_is_zero_in_the_text(demo):
+    groups = by_group(site_usage(*demo.site_args(), period="day"))
+    assert groups["frearson"]["periods"]["2026-11-02"] == 0 and len(groups["hpc"]["periods"]) == 21
+
+
+def test_site_usage_total_charts_ranked_bars_with_its_link(demo):
+    answer = site_usage(*demo.site_args())
+    assert answer.chart["dataset_type"] == "aggregate"
+    assert answer.chart["categories"] == [{"name": "hpc", "value": 48}, {"name": "frearson", "value": 38}]
+    assert answer.chart["link"] == answer.chart_link and answer.chart_link
+    assert answer.chart["instance"] == {"name": "Demo", "url": "https://xdmod.example"}
+    assert answer.chart["time_basis"] == {"zone": "America/New_York"}
+
+
+def test_a_filtered_site_chart_has_no_link_and_names_the_filter(demo):
+    answer = site_usage(*demo.site_args(filters={"resource": "hpc"}), period="day")
+    assert answer.chart["link"] is None and answer.chart["filters"]["notes"] == ["Resource: hpc"]
+    assert answer.chart["dimension"] == {"name": "resource", "ordered": False}
+
+
+def test_my_usage_across_two_clusters_with_a_group_by_has_no_chart(demo):
+    answer = my_usage(*demo.args(group_by="queue"), period="day")
+    assert answer.chart is None
+    assert {row["cluster"] for row in answer.rows} == {"hpc", "owens"}
+
+
+def test_my_usage_with_a_group_by_on_one_cluster_charts_the_group_by(demo):
+    answer = my_usage(*demo.args(clusters=["hpc"], group_by="queue"), period="day")
+    assert [s["name"] for s in answer.chart["series"]] == ["cpu", "gpu", "debug"]
+    assert answer.chart["dimension"]["name"] == "queue" and answer.chart["filters"]["notes"] == ["your own jobs", "on hpc"]
+    sent = demo.timeseries_requests[0].url.params
+    assert sent["queue_filter"] == "q1,q2,q3" and sent["username_filter"] == "jesse" and sent["resource_filter"] == "13"
+
+
+def test_my_usage_with_no_group_by_charts_one_series_per_cluster(demo):
+    answer = my_usage(*demo.args(), period="day")
+    chart = answer.chart
+    assert chart["dimension"]["name"] == "resource" and chart["group_by"] == "resource"
+    assert [s["name"] for s in chart["series"]] == ["owens", "hpc"]  # 38 jobs on frearson, 34 on hpc
+    assert list(by_group(answer, "cluster")) == ["owens", "hpc"]
+    assert chart["link"] is None
+    bars = my_usage(*demo.args()).chart
+    assert bars["categories"] == [{"name": "owens", "value": 38}, {"name": "hpc", "value": 34}]
+
+
+def test_my_usage_never_widens_the_user_or_resource_filter(demo):
+    my_usage(*demo.args(group_by="resource"), period="day")
+    for r in demo.timeseries_requests:
+        assert r.url.params["username_filter"] == "jesse" and "," not in r.url.params["resource_filter"]
+
+
+def test_a_range_with_no_data_has_no_chart(demo):
+    demo.empty = True
+    for period in ("total", "day"):
+        answer = site_usage(*demo.site_args(), period=period)
+        assert answer.chart is None and answer.rows == []
+        assert my_usage(*demo.args(), period=period).chart is None
+
+
+def test_a_single_value_has_no_chart(demo):
+    assert site_usage(*demo.site_args(group_by="none")).chart is None
