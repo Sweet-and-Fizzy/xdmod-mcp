@@ -10,13 +10,17 @@ XDMoD has no weeks, so a week answer fetches whole Monday-to-Sunday weeks of day
 
 from __future__ import annotations
 
+import logging
+
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from urllib.parse import urlencode
 
 from xdmod_mcp.cache import DiskCache
-from xdmod_mcp.catalog import Catalog, Realm, freshness
-from xdmod_mcp.chart_input import MAX_SERIES, aggregate_values, period_values, timeseries_values, to_builder_input
+from xdmod_mcp.catalog import FRESHNESS_WINDOW, Catalog, Realm, freshness
+from xdmod_mcp.chart_input import (
+    MAX_SERIES, aggregate_values, denominator, gap_empty_periods, period_values, timeseries_values, to_builder_input,
+)
 from xdmod_mcp.charts import build_chart, is_additive, period_starts, weeks_from_days
 from xdmod_mcp.client import Client
 from xdmod_mcp.config import Site
@@ -24,6 +28,8 @@ from xdmod_mcp.identity import Identity
 from xdmod_mcp.jobs import NoIdentityError
 from xdmod_mcp.names import match
 from xdmod_mcp.resources import Resources, UnknownCluster, user_filters
+
+log = logging.getLogger("xdmod_mcp.usage")
 
 MAX_LISTED = 20
 MAX_USAGE_ROWS = 100
@@ -89,11 +95,41 @@ def _refuse_weeks(statistic: str) -> None:
 
 
 def _days(period: str, start: date, end: date, today: date) -> tuple[date, date]:
-    """The days to ask XDMoD for. A week answer counts whole weeks: from the Monday on or
-    before `start` to the Sunday on or after `end`, cut at today."""
-    if period != "week":
-        return start, end
-    return start - timedelta(days=start.weekday()), min(end + timedelta(days=6 - end.weekday()), today)
+    """The days an answer counts, cut at today. A week answer counts whole weeks, from the Monday
+    on or before `start` to the Sunday on or after `end`. A month answer counts whole months, since
+    XDMoD does too: a Month aggregate or timeseries over 11-10 to 11-12 gives all of November."""
+    if period == "week":
+        return start - timedelta(days=start.weekday()), min(end + timedelta(days=6 - end.weekday()), today)
+    if period == "month":
+        next_month = (end.replace(day=1) + timedelta(days=32)).replace(day=1)
+        return start.replace(day=1), min(next_month - timedelta(days=1), today)
+    return start, end
+
+
+def _series(
+    client: Client, realm: str, statistic: str, group_by: str, first: date, last: date,
+    filters: dict[str, list[str]], unit: str,
+) -> dict[str, dict[str, float]]:
+    """Each series' values by period. For an average, a second request with the same filters fetches
+    what it divides by, and a period where that is 0 becomes a gap: XDMoD writes 0 there."""
+    found = timeseries_values(client.data(realm, statistic, group_by, first, last, filters,
+                                          timeseries=True, aggregation_unit=unit))
+    counted_by = denominator(realm, statistic)
+    if counted_by and found:
+        counts = timeseries_values(client.data(realm, counted_by, group_by, first, last, filters,
+                                               timeseries=True, aggregation_unit=unit))
+        found = gap_empty_periods(found, counts)
+    return found
+
+
+def _probed(realm: str, days: dict[str, date | None], today: date) -> dict:
+    """The freshness probe's last days as the builder takes them: the realm's latest data day and,
+    by name, each resource's (rules 3 and 4). The probe counts Jobs, so other realms get neither."""
+    known = {name: day.isoformat() for name, day in days.items() if day}
+    if realm != "Jobs" or not known:
+        return {}
+    return {"latest_data_day": max(known.values()),
+            "resource_days": {"since": (today - FRESHNESS_WINDOW).isoformat(), "days": known}}
 
 
 def _rank(groups: list[tuple[str, float | None]]) -> tuple[list[tuple[str, float | None]], int]:
@@ -120,6 +156,8 @@ def _period_rows(
     rows = []
     for name, value in kept:
         values = series.get(name, {})
+        if not values:
+            continue  # rule 11: a series with no values is dropped, from the chart and so from the text
         if unit == "Week":
             values = weeks_from_days(values)
         rows.append({**base, key: name, statistic: value})
@@ -136,22 +174,28 @@ def _chart(
     r: Realm, statistic: str, dimension: str, unit: str | None, start: date, end: date, today: date,
     site: Site | None, notes: list[str], dimension_filtered: bool, others: int, link: str | None,
     series: dict[str, dict[str, float]] | None = None, categories: list[tuple[str, float | None]] | None = None,
+    probed: dict | None = None,
 ) -> dict | None:
-    """The chart payload, or None when there is nothing to draw: no data, or a single value."""
+    """The chart payload, or None when there is nothing to draw (no data, or a single value) or
+    when the builder can't fit XDMoD's answer; the text answer stands either way."""
     if categories is not None and sum(v is not None for _, v in categories) < 2:
         return None
     if series is not None and not any(series.values()):
         return None
-    payload = build_chart(to_builder_input(
-        realm=r.id, statistic=statistic, dimension=dimension, unit=unit,
-        start=start.isoformat(), end=end.isoformat(), label=r.statistics.get(statistic, statistic),
-        description=r.statistic_info.get(statistic) or r.statistic_descriptions.get(statistic) or "",
-        today=today.isoformat(), filters_notes=notes, dimension_filtered=dimension_filtered,
-        others_count=others, link=link,
-        instance={"name": site.name, "url": site.url} if site else None,
-        time_zone=site.xdmod_time_zone if site else None,
-        series=series, categories=categories,
-    ))
+    try:
+        payload = build_chart(to_builder_input(
+            realm=r.id, statistic=statistic, dimension=dimension, unit=unit,
+            start=start.isoformat(), end=end.isoformat(), label=r.statistics.get(statistic, statistic),
+            description=r.statistic_info.get(statistic) or r.statistic_descriptions.get(statistic) or "",
+            today=today.isoformat(), filters_notes=notes, dimension_filtered=dimension_filtered,
+            others_count=others, link=link,
+            instance={"name": site.name, "url": site.url} if site else None,
+            time_zone=site.xdmod_time_zone if site else None,
+            series=series, categories=categories, **(probed or {}),
+        ))
+    except ValueError as e:
+        log.warning("no chart for %s %s: %s", r.id, statistic, e)
+        return None
     if series is not None and sum(p["value"] is not None for s in payload["series"] for p in s["points"]) < 2:
         return None
     return payload
@@ -186,6 +230,7 @@ def site_usage(
 
     notes = [shortened] if shortened else []
     resource_ids: list[str] = []
+    by_name: dict[str, str] = {}
     if "resource" in ids:
         resource_ids = ids["resource"]
     elif group_by == "resource":
@@ -212,8 +257,14 @@ def site_usage(
     else:
         link = _chart_link(site, realm, statistic, group_by)
 
+    if group_by == "resource" and not by_name and realm == "Jobs":
+        by_name = {str(v["name"]): str(v["id"]) for v in public.dimension_values(realm, "resource")}
+    names = {rid: name for name, rid in by_name.items()}
+    probed = _probed(realm, {names.get(rid, rid): day for rid, day in fresh.items()}, today)
+
     def chart(others: int, **data) -> dict | None:
-        return _chart(r, statistic, group_by, unit, start, end, today, site, filter_notes, group_by in ids, others, link, **data)
+        return _chart(r, statistic, group_by, unit, start, end, today, site, filter_notes, group_by in ids, others, link,
+                      probed=probed, **data)
 
     if unit is None:
         groups = aggregate_values(rows, group_by, statistic)
@@ -226,8 +277,7 @@ def site_usage(
         wanted = _group_filter(public.dimension_values(realm, group_by), kept)
         if wanted is not None:
             series_filters[group_by] = wanted
-    found = timeseries_values(public.data(realm, statistic, group_by, first, last, series_filters,
-                                          timeseries=True, aggregation_unit=fetch_unit)) if kept else {}
+    found = _series(public, realm, statistic, group_by, first, last, series_filters, fetch_unit) if kept else {}
     series = {name: found.get(name, {}) for name, _ in kept}
     if others:
         notes.append(_left_out(others))
@@ -282,21 +332,30 @@ def my_usage(
     if several:
         notes.append("rows are per cluster and not summed, because some statistics (averages) cannot be added")
     own = ["your own jobs"]
+    # The probe's last days, by the names the chart uses: a cluster, or with a resource group-by the resource.
+    days = {c: fresh[rid] for c, rid in resource_ids.items()}
+    if group_by == "resource":
+        days = {str(row["resource"]): fresh[resource_ids[c]] for c, rs in found.items() for row in rs}
+    probed = _probed(realm, days, today)
 
     def chart(dimension: str, notes: list[str], others: int, **data) -> dict | None:
         return _chart(r, statistic, dimension, unit, start, end, today, site, notes,
-                      dimension in ("username", "resource") and group_by != "none", others, None, **data)
+                      dimension in ("username", "resource") and group_by != "none", others, None,
+                      probed=probed, **data)
 
     if group_by == "none":
         # One bar or line per cluster, named by cluster, ranked by value.
         kept, others = _rank([(c, v) for c, rs in found.items() for _, v in aggregate_values(rs, "none", statistic)])
         if unit is None:
+            # The text lists the clusters in the chart's order.
+            order = {c: n for n, (c, _) in enumerate(kept)}
+            rows.sort(key=lambda row: order.get(row["cluster"], len(order)))
             return UsageAnswer(rows, fresh, None, "; ".join(notes), end, chart=chart("resource", own, others, categories=kept))
         series = {}
         for cluster, _ in kept:
-            data = client.data(realm, statistic, "none", first, last, user_filters(username, resource_ids[cluster]),
-                               timeseries=True, aggregation_unit=fetch_unit)
-            series[cluster] = next(iter(timeseries_values(data).values()), {})
+            got = _series(client, realm, statistic, "none", first, last, user_filters(username, resource_ids[cluster]),
+                          fetch_unit)
+            series[cluster] = next(iter(got.values()), {})
         period_rows = [row for name, value in kept
                        for row in _period_rows([(name, value)], series, "none", statistic, unit, first, last, cluster=name)]
         if others:
@@ -325,8 +384,7 @@ def my_usage(
             wanted = _group_filter(values, kept)
             if wanted is not None:
                 filters[group_by] = wanted
-        got = timeseries_values(client.data(realm, statistic, group_by, first, last, filters,
-                                            timeseries=True, aggregation_unit=fetch_unit)) if kept else {}
+        got = _series(client, realm, statistic, group_by, first, last, filters, fetch_unit) if kept else {}
         series = {name: got.get(name, {}) for name, _ in kept}
         period_rows += _period_rows(kept, series, group_by, statistic, unit, first, last, cluster=cluster)
     if others_total:

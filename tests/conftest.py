@@ -300,6 +300,8 @@ class DemoEnv:
         self.seen: list[httpx.Request] = []
         self.empty = False
         self.queues: list[tuple[str, str, int]] | None = None  # (id, name, value)
+        self.fresh: dict[str, str] = {}  # resource ID -> the last day its freshness probe finds jobs
+        self.stop: dict[str, str] = {}  # series name -> the last day the usage timeseries keeps for it
         self.tmp_path = tmp_path
         self.site = Site(url="https://xdmod.example", name="Demo", clusters={"hpc": "hpc", "owens": "frearson"},
                          xdmod_time_zone="America/New_York")
@@ -324,14 +326,48 @@ class DemoEnv:
             return httpx.Response(200, text=fixture("get_dimension_resource_demo.json"))
         timeseries = p.get("dataset_type") == "timeseries"
         group_by, statistic, user = p.get("group_by"), p.get("statistic"), "username_filter" in p
+        if self._freshness_probe(request) and p.get("resource_filter") in self.fresh:
+            day = self.fresh[p["resource_filter"]]
+            return httpx.Response(200, json={"success": True, "records": [{"day": day, "dimension_column_0": "1"}]})
+        response = self._answer(request, timeseries, group_by, statistic, user)
+        if timeseries and p.get("aggregation_unit") == "Month" and not self._freshness_probe(request):
+            # The recorded answers are daily; a month answer sums them, keyed as XDMoD keys months.
+            data = json.loads(response.text)
+            months: dict[str, dict] = {}
+            for record in data.get("records", []):
+                month = months.setdefault(record["day"][:7], {"month": record["day"][:7]})
+                for key, value in record.items():
+                    if key != "day":
+                        month[key] = str(float(month.get(key, 0)) + float(value))
+            data["records"] = list(months.values())
+            data["columns"] = [{"header": "Month", "dataIndex": "month"} if c["dataIndex"] == "day" else c
+                               for c in data.get("columns", [])]
+            return httpx.Response(200, json=data)
+        if timeseries and self.stop and not self._freshness_probe(request):
+            data = json.loads(response.text)
+            names = {c["dataIndex"]: c["header"][1:].split("] ")[0] for c in data.get("columns", [])}
+            for record in data.get("records", []):
+                for key in list(record):
+                    if names.get(key) in self.stop and record["day"] > self.stop[names[key]]:
+                        del record[key]
+            return httpx.Response(200, json=data)
+        return response
+
+    def _answer(self, request, timeseries, group_by, statistic, user) -> httpx.Response:
+        p = request.url.params
         if self.empty and not self._freshness_probe(request):
             return httpx.Response(200, text=fixture(f"get_data_{'timeseries' if timeseries else 'aggregate'}_empty.json"))
         if self.queues is not None and group_by == "queue" and not user:
             return httpx.Response(200, json=self._queue_answer(p, timeseries))
         resource = DEMO_RESOURCES.get(p.get("resource_filter", ""), "hpc")
+        if statistic == "total_cpu_hours" and user and group_by == "none":
+            hours = {"hpc": "120.5", "frearson": "80.25"}[resource]
+            return httpx.Response(200, json={"success": True, "records": [{"none": "Screwdriver", statistic: hours}]})
         if timeseries:
             if statistic == "avg_waitduration_hours":
                 return httpx.Response(200, text=fixture("get_data_timeseries_day_resource_average.json"))
+            if statistic == "started_job_count" and not user:
+                return httpx.Response(200, text=fixture("get_data_timeseries_day_resource_started.json"))
             if user:
                 name = f"none_user_{resource}" if group_by == "none" else "queue_user"
                 return httpx.Response(200, text=fixture(f"get_data_timeseries_day_{name}.json"))

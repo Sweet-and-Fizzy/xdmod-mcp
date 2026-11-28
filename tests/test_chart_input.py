@@ -3,7 +3,12 @@ import json
 import pytest
 
 from helpers import fixture
-from xdmod_mcp.chart_input import MAX_SERIES, aggregate_values, period_values, timeseries_values, to_builder_input
+import logging
+
+from xdmod_mcp import chart_input
+from xdmod_mcp.chart_input import (
+    MAX_SERIES, aggregate_values, denominator, gap_empty_periods, period_values, timeseries_values, to_builder_input,
+)
 from xdmod_mcp.charts import build_chart
 
 TOTAL = json.loads(fixture("get_data_timeseries_day_resource_total.json"))
@@ -76,6 +81,41 @@ def test_aggregate_records_are_keyed_by_dimension_name_with_values_parsed():
 
 
 def test_an_averages_empty_day_is_a_gap_whatever_jsonstore_sends_for_it():
+    # On 2016-12-27 mortorq ran jobs but started none: XDMoD sends its average wait as "0.00000000",
+    # and its started_job_count is 0. frearson started one job, with a real (tiny) wait.
+    average = timeseries_values(json.loads(fixture("get_data_timeseries_ci_resource_average.json")))
+    started = timeseries_values(json.loads(fixture("get_data_timeseries_ci_resource_started.json")))
+    assert average["mortorq"]["2016-12-27"] == 0 and started["mortorq"]["2016-12-27"] == 0
+    gapped = gap_empty_periods(average, started)
+    assert "2016-12-27" not in gapped["mortorq"] and gapped["frearson"]["2016-12-27"] > 0
+    assert period_values(gapped["mortorq"], ["2016-12-27", "2016-12-28"], "avg_waitduration_hours") == [None, 1.54002315]
+
+
+def test_an_averages_real_zero_is_kept_when_jobs_were_counted():
+    # 2026-11-07: hpc started one job that waited 0 hours; 2026-11-05: frearson started none.
+    average = timeseries_values(AVERAGE)
+    started = timeseries_values(json.loads(fixture("get_data_timeseries_day_resource_started.json")))
+    assert average["hpc"]["2026-11-07"] == 0 and average["frearson"]["2026-11-05"] == 0
+    gapped = gap_empty_periods(average, started)
+    assert gapped["hpc"]["2026-11-07"] == 0 and "2026-11-05" not in gapped["frearson"]
+
+
+def test_each_average_is_counted_by_its_own_denominator():
+    assert denominator("Jobs", "avg_waitduration_hours") == "started_job_count"
+    assert denominator("Jobs", "avg_wallduration_hours") == "running_job_count"
+    assert denominator("Jobs", "avg_cpu_hours") == "running_job_count"
+    assert denominator("Jobs", "job_count") is None
+
+
+def test_an_average_with_no_known_denominator_is_logged_once(caplog, monkeypatch):
+    monkeypatch.setattr(chart_input, "_UNCOUNTED", set())
+    with caplog.at_level(logging.WARNING, logger="xdmod_mcp.chart_input"):
+        assert denominator("Jobs", "utilization") is None
+        assert denominator("Jobs", "utilization") is None
+    assert [r.message for r in caplog.records if "utilization" in r.message] and len(caplog.records) == 1
+
+
+def test_an_absent_average_is_a_gap():
     # frearson ran no jobs on 2026-11-02: the recorded answers leave its column out of that day's row.
     assert "dimension_column_1" not in AVERAGE["records"][0] and AVERAGE["records"][0]["day"] == "2026-11-02"
     days = ["2026-11-02", "2026-11-03"]

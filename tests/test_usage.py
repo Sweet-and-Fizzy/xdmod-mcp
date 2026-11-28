@@ -252,3 +252,79 @@ def test_a_range_with_no_data_has_no_chart(demo):
 
 def test_a_single_value_has_no_chart(demo):
     assert site_usage(*demo.site_args(group_by="none")).chart is None
+
+
+# -- fix round 1 --------------------------------------------------------------------
+
+def test_an_averages_period_with_nothing_counted_is_a_gap_in_text_and_chart(demo):
+    answer = site_usage(*demo.site_args(statistic="avg_waitduration_hours"), period="day")
+    counted = [r for r in demo.timeseries_requests if r.url.params["statistic"] == "started_job_count"]
+    average = [r for r in demo.timeseries_requests if r.url.params["statistic"] == "avg_waitduration_hours"]
+    assert len(counted) == 1 and counted[0].url.params["resource_filter"] == average[0].url.params["resource_filter"]
+    groups = by_group(answer, statistic="avg_waitduration_hours")
+    assert groups["frearson"]["periods"]["2026-11-05"] is None  # "0.00000000" with no job started
+    assert groups["hpc"]["periods"]["2026-11-07"] == 0  # one job started and waited no time
+    points = {s["name"]: {p["start"]: p["value"] for p in s["points"]} for s in answer.chart["series"]}
+    assert points["frearson"]["2026-11-05"] is None and points["hpc"]["2026-11-07"] == 0
+
+
+def test_an_average_without_a_known_denominator_keeps_its_values(demo):
+    answer = site_usage(*demo.site_args(statistic="utilization"), period="day")
+    assert all(r.url.params["statistic"] == "utilization" for r in demo.timeseries_requests)
+    assert answer.chart is not None
+
+
+def test_a_resource_whose_data_ends_early_is_zero_filled_to_its_last_day(demo):
+    demo.stop = {"frearson": "2026-11-15"}
+    demo.fresh = {"13": "2026-11-22", "1": "2026-11-18"}
+    chart = site_usage(*demo.site_args(), period="day").chart
+    frearson = next(s for s in chart["series"] if s["name"] == "frearson")
+    values = {p["start"]: p["value"] for p in frearson["points"]}
+    assert [values[d] for d in ("2026-11-15", "2026-11-16", "2026-11-18", "2026-11-19")] == [2, 0, 0, None]
+    assert (frearson["data_through"], frearson["data_through_source"]) == ("2026-11-18", "resource")
+
+
+def test_an_aggregate_marks_a_resource_that_stopped(demo):
+    demo.fresh = {"13": "2026-11-22", "1": "2026-11-18"}
+    chart = site_usage(*demo.site_args()).chart
+    frearson = next(c for c in chart["categories"] if c["name"] == "frearson")
+    assert (frearson["data_through"], frearson["data_through_source"]) == ("2026-11-18", "resource")
+    assert "data_through" not in next(c for c in chart["categories"] if c["name"] == "hpc")
+
+
+def test_a_builder_error_drops_only_the_chart(demo, monkeypatch, caplog):
+    import xdmod_mcp.usage as usage_module
+
+    def broken(_):
+        raise ValueError("XDMoD periods don't match the Day grid")
+
+    monkeypatch.setattr(usage_module, "build_chart", broken)
+    answer = site_usage(*demo.site_args(), period="day")
+    assert answer.chart is None and answer.rows
+    assert "grid" in caplog.text
+
+
+def test_my_usage_total_with_no_group_by_lists_rows_in_the_charts_order(demo):
+    answer = my_usage(*demo.args())
+    assert [row["cluster"] for row in answer.rows] == [c["name"] for c in answer.chart["categories"]] == ["owens", "hpc"]
+
+
+def test_a_month_answer_counts_whole_months_in_its_heading_and_range(demo):
+    answer = site_usage(*demo.site_args(start=date(2026, 10, 15), end=date(2026, 11, 10)), period="month")
+    sent = [r.url.params for r in demo.data_requests]
+    assert {(p["start_date"], p["end_date"]) for p in sent if p["dataset_type"] == "aggregate"} == {("2026-10-01", "2026-11-28")}
+    assert (answer.start, answer.end) == (date(2026, 10, 1), date(2026, 11, 28))
+    assert answer.chart["counted"] == {"start": "2026-10-01", "end": "2026-11-30"}
+
+
+def test_a_kept_group_with_no_values_by_period_is_left_out_of_text_and_chart(demo):
+    demo.stop = {"frearson": "2026-11-01"}
+    answer = site_usage(*demo.site_args(), period="day")
+    assert list(by_group(answer)) == ["hpc"] and [s["name"] for s in answer.chart["series"]] == ["hpc"]
+    assert answer.chart["others_count"] == 0 and answer.others_count == 0
+
+
+def test_my_usage_with_no_group_by_on_cpu_hours_warns_resources_are_not_comparable(demo):
+    chart = my_usage(*demo.args(statistic="total_cpu_hours")).chart
+    assert chart["categories"] == [{"name": "hpc", "value": 120.5}, {"name": "owens", "value": 80.25}]
+    assert "not-comparable-across-resources" in [w["code"] for w in chart["warnings"]]
