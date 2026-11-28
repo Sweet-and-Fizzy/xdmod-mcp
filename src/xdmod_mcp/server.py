@@ -355,6 +355,16 @@ def _usage(answer: UsageAnswer, statistic: str, group_by: str, names: Callable[[
 def _usage_texts(usage: Usage, heading: str) -> tuple[str, str]:
     def render(detailed: bool) -> str:
         lines = [heading]
+        about = [_fresh_line(f) for f in usage.freshness] or ["Data freshness unknown"]
+        if usage.chart_link:
+            about.append(f"Chart: {usage.chart_link}")
+        if usage.note:
+            about.append(f"Note: {usage.note}")
+        # A period answer can run long, and a client may cut a tool's text (ood-agent at 32 KiB),
+        # so its freshness and notes come first: a cut then takes rows, never these lines.
+        by_period = any(row.period for row in usage.rows)
+        if by_period:
+            lines += about
         for row in usage.rows:
             if row.period:
                 lines.append(f"    {row.period}: {_number(row.value)}")
@@ -365,11 +375,8 @@ def _usage_texts(usage: Usage, heading: str) -> tuple[str, str]:
                 lines.append(f"  {row.label}: {usage.statistic}: {_number(row.value)}")
         if not usage.rows:
             lines.append("  No rows were returned.")
-        lines += [_fresh_line(f) for f in usage.freshness] or ["Data freshness unknown"]
-        if usage.chart_link:
-            lines.append(f"Chart: {usage.chart_link}")
-        if usage.note:
-            lines.append(f"Note: {usage.note}")
+        if not by_period:
+            lines += about
         return "\n".join(lines)
 
     return render(False), render(True)

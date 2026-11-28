@@ -237,6 +237,14 @@ def _period_rows(
     return rows
 
 
+def _bucket_rows(rows: list[dict], chart: dict | None, key: str, statistic: str, base: dict | None = None) -> list[dict]:
+    """An ordered dimension's rows as its chart draws the buckets (rule 6): in bucket order, with an
+    empty bucket the chart fills listed as 0, so text and chart match. Other rows stay as XDMoD sent them."""
+    if not chart or not chart["dimension"]["ordered"]:
+        return rows
+    return [{**(base or {}), key: c["name"], statistic: c["value"]} for c in chart["categories"]]
+
+
 def _left_out(others: int) -> str:
     return f"{others} more group{'' if others == 1 else 's'} left out"
 
@@ -344,8 +352,8 @@ def site_usage(
     if unit is None:
         groups = aggregate_values(rows, group_by, statistic)
         kept = groups[:MAX_USAGE_ROWS]
-        return UsageAnswer(rows, fresh, link, "; ".join(notes), end,
-                           chart=chart(len(groups) - len(kept), categories=kept, **_bucket_order(public, realm, group_by)))
+        bars = chart(len(groups) - len(kept), categories=kept, **_bucket_order(public, realm, group_by))
+        return UsageAnswer(_bucket_rows(rows, bars, group_by, statistic), fresh, link, "; ".join(notes), end, chart=bars)
 
     kept, others = _rank(aggregate_values(rows, group_by, statistic))
     series_filters = dict(ids)
@@ -457,6 +465,7 @@ def my_usage(
             kept = groups[:MAX_USAGE_ROWS]
             bars = chart(group_by, own + [f"on {cluster}"], len(groups) - len(kept), categories=kept,
                          **_bucket_order(client, realm, group_by))
+            rows = _bucket_rows(rows, bars, group_by, statistic, {"cluster": cluster})
         return UsageAnswer(rows, fresh, None, "; ".join(notes), end, chart=bars)
 
     period_rows, others_total, values = [], 0, None

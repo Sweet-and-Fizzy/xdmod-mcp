@@ -306,3 +306,25 @@ def test_usage_tools_take_a_period(demo):
     for name in ("site_usage", "my_usage"):
         prop = tool_schema(demo.server(), name)["properties"]["period"]
         assert prop["enum"] == ["total", "day", "week", "month"] and prop["default"] == "total"
+
+
+def test_a_long_period_answer_cut_at_32_kib_keeps_its_freshness_and_notes(demo):
+    # ood-agent cuts a tool's text at 32 KiB; the cut must take rows, never these lines.
+    demo.use_queues(11)
+    demo.fresh = {"13": "2026-11-22", "1": "2026-11-22"}
+    text = call(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="queue",
+                start="2025-10-25", end="2026-11-28", period="day")
+    assert len(text.encode()) > 32 * 1024
+    cut = text.encode()[: 32 * 1024].decode(errors="ignore")
+    assert "Data through 2026-11-22" in cut
+    assert "3 more groups left out" in cut
+    assert text.index("Data through") < text.index("    2025-10-25:")
+
+
+def test_an_ordered_bucket_answer_lists_every_bucket_in_the_charts_order(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="jobsize",
+                 start="2026-11-02", end="2026-11-22")
+    text = r.content[0].text
+    names = [c["name"] for c in r.structured_content["chart"]["categories"]]
+    assert [text.index(f"  {n}: job_count:") for n in names] == sorted(text.index(f"  {n}: job_count:") for n in names)
+    assert "  2: job_count: 0" in text and "  257 - 512: job_count: 0" in text

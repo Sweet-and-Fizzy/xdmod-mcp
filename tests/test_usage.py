@@ -486,3 +486,12 @@ def test_an_averages_buckets_are_ordered_but_not_filled(demo):
     demo.buckets = [("5 - 8", "2.5"), ("1", "0.5")]
     chart = site_usage(*demo.site_args(group_by="jobsize", statistic="avg_wallduration_hours")).chart
     assert [c["name"] for c in chart["categories"]] == ["1", "5 - 8"]
+
+
+def test_an_ordered_bucket_answers_rows_follow_the_chart_with_empty_buckets_as_zero(demo):
+    answer = site_usage(*demo.site_args(group_by="jobsize"))
+    rows = [(row["jobsize"], float(row["job_count"])) for row in answer.rows]
+    assert rows == [(c["name"], float(c["value"])) for c in answer.chart["categories"]]
+    assert rows[:3] == [("1", 70), ("2", 0), ("3 - 4", 7)]
+    mine = my_usage(*demo.args(clusters=["hpc"], group_by="jobsize"))
+    assert [(row["cluster"], row["jobsize"]) for row in mine.rows][:2] == [("hpc", "1"), ("hpc", "2")]
