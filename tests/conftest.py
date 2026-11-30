@@ -124,7 +124,7 @@ def usage_env(tmp_path) -> UsageEnv:
 PEOPLE = [{"id": "11", "name": "Smith, A"}, {"id": "12", "name": "Smith, B"}]
 
 
-def serve_xdmod(request: httpx.Request) -> httpx.Response:
+def serve_xdmod(request: httpx.Request, descriptor: str = "get_dw_descripter.json") -> httpx.Response:
     """The recorded fixtures behind every XDMoD endpoint the server and CLI touch."""
     params = request.url.params
     if request.url.path.endswith("raw-data"):
@@ -136,7 +136,7 @@ def serve_xdmod(request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, text=json.dumps({"data": [{"id": "5", "name": "jsmith"}]}))
         return httpx.Response(200, text=fixture("get_dimension_resource.json"))
     if params.get("operation") == "get_dw_descripter":
-        return httpx.Response(200, text=fixture("get_dw_descripter.json"))
+        return httpx.Response(200, text=fixture(descriptor))
     if params.get("dataset_type") == "timeseries":
         records = [{"day": "2016-12-30", "dimension_column_0": "10"}]
         return httpx.Response(200, text=json.dumps({"success": True, "records": records}))
@@ -151,10 +151,11 @@ class ServerEnv:
         self.tmp_path = tmp_path
         self.site = Site(url="https://x", name="Test", clusters={"owens": "frearson", "pitzer": "mortorq"})
         self.today = date(2017, 1, 9)
+        self.descriptor = "get_dw_descripter.json"
 
     def _serve(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
-        return serve_xdmod(request)
+        return serve_xdmod(request, self.descriptor)
 
     def args(self, identity=None, token: str | None = "7.s") -> tuple:
         client = Client("https://x", token, transport=httpx.MockTransport(self._serve))
@@ -441,3 +442,19 @@ class DemoEnv:
 @pytest.fixture
 def demo(tmp_path) -> DemoEnv:
     return DemoEnv(tmp_path)
+
+
+def _catalog_from(name: str):
+    from xdmod_mcp.catalog import _from_descriptor, _local
+
+    return _from_descriptor(json.loads(fixture(name)), _local())
+
+
+@pytest.fixture
+def supremm_catalog():
+    return _catalog_from("get_dw_descripter_supremm.json")
+
+
+@pytest.fixture
+def jobs_only_catalog():
+    return _catalog_from("get_dw_descripter.json")

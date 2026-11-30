@@ -150,6 +150,15 @@ class Cluster(BaseModel):
     resource: str = Field(description="The XDMoD resource it maps to.")
 
 
+class Performance(BaseModel):
+    available: bool = Field(description="Whether this XDMoD has job performance data, such as CPU and memory use.")
+    statistics: dict[str, str | None] = Field(
+        description="Each plain role, such as cpu_idle or peak_memory, mapped to this XDMoD's statistic ID, "
+                    "or null when this XDMoD has none."
+    )
+    note: str = ""
+
+
 class Catalog(BaseModel):
     realms: list[RealmInfo]
     source: Literal["xdmod", "built-in"] = Field(
@@ -159,4 +168,5 @@ class Catalog(BaseModel):
     freshness: list[Freshness]
     per_user: bool = Field(description="Whether find_my_job, my_recent_jobs and my_usage are available.")
     per_user_reason: str | None = Field(description="Why the per-user tools are off, when they are.")
+    performance: Performance
     note: str = ""

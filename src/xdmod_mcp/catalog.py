@@ -46,6 +46,8 @@ def _local() -> dict:
 def _built_in() -> Catalog:
     realms = {}
     for rid, r in _local().items():
+        if not r.get("built_in", True):
+            continue  # only described locally, never offered without the site's own descriptor
         stats = r.get("statistics", {})
         realms[rid] = Realm(
             id=rid,

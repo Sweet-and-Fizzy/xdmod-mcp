@@ -41,6 +41,7 @@ from xdmod_mcp.client import Client, XdmodError
 from xdmod_mcp.config import ConfigError, Site
 from xdmod_mcp.identity import Identity
 from xdmod_mcp.jobs import MAX_RECENT_DAYS, NoIdentityError, find_job, recent_jobs
+from xdmod_mcp.performance import has_performance, role_statistics
 from xdmod_mcp.names import Ambiguous, NoMatch
 from xdmod_mcp.resources import Resources, UnknownCluster
 from xdmod_mcp.chart_input import MAX_SERIES
@@ -394,6 +395,17 @@ def _usage_heading(answer: UsageAnswer, what: str, period: str, first: date, las
     return f"{what}{by}, {answer.start or first} to {answer.end or last}"
 
 
+def _performance_lines(performance: answers.Performance) -> list[str]:
+    if not performance.available:
+        return ["Job performance data: not available at this site."]
+    present = [f"{role.replace('_', ' ')} → {sid}" for role, sid in performance.statistics.items() if sid]
+    absent = [role.replace("_", " ") for role, sid in performance.statistics.items() if not sid]
+    lines = ["Job performance data: available. " + "; ".join(present) + "."]
+    if absent:
+        lines.append("  Not at this site: " + ", ".join(absent) + ".")
+    return lines
+
+
 def _catalog_texts(catalog: Catalog, answer: answers.Catalog, site_name: str) -> tuple[str, str]:
     def render(detailed: bool) -> str:
         lines = [f"XDMoD at {site_name}."]
@@ -414,6 +426,7 @@ def _catalog_texts(catalog: Catalog, answer: answers.Catalog, site_name: str) ->
                 lines.append("  Statistics: " + ", ".join(f"{s.id} ({s.label})" for s in realm.statistics))
             lines.append("  Group-bys: " + ", ".join(f"{g.id} ({g.label})" for g in realm.group_bys))
         lines.append("")
+        lines += _performance_lines(answer.performance)
         lines.append("Clusters: " + (", ".join(f"{c.name} (XDMoD resource {c.resource})" for c in answer.clusters)
                                      or "none are configured"))
         by_resource = {c.resource: c.name for c in answer.clusters}
@@ -588,6 +601,7 @@ def build_server(
                     notes.append(f"freshness of {cluster} is unknown: {e}")
             if not site.clusters:
                 notes.append("data freshness is unknown because no clusters are configured")
+            available = has_performance(catalog)
             model = answers.Catalog(
                 realms=[
                     answers.RealmInfo(
@@ -601,6 +615,7 @@ def build_server(
                 source=catalog.source, clusters=clusters, freshness=fresh,
                 per_user=identity.username() is not None,
                 per_user_reason=None if identity.username() is not None else identity.reason(),
+                performance=answers.Performance(available=available, statistics=role_statistics(catalog)),
                 note="; ".join(notes),
             )
             return _result(model, *_catalog_texts(catalog, model, site.name), response_format)

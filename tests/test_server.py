@@ -351,3 +351,22 @@ def test_tool_descriptions_say_the_tools_lack_performance_data_not_xdmod():
     for text in (s.DESCRIBE_XDMOD, s.SITE_USAGE, s.FIND_MY_JOB, s.MY_RECENT_JOBS, s.MY_USAGE):
         assert "This version" not in text and "this version" not in text, text
         assert "These tools don't give job performance data" in text, text
+
+
+def test_describe_reports_job_performance_when_the_site_has_it(server_env):
+    server_env.descriptor = "get_dw_descripter_supremm.json"
+    server = user_server(server_env)
+    result = call_raw(server, "describe_xdmod")
+    performance = result.structured_content["performance"]
+    assert performance["available"] is True
+    assert performance["statistics"]["cpu_idle"] == "avg_percent_cpu_idle"
+    text = call(server, "describe_xdmod")
+    assert re.search(r"^Job performance data: available", text, re.M)
+    assert "cpu idle → avg_percent_cpu_idle" in text
+
+
+def test_describe_says_when_the_site_has_no_job_performance(server_env):
+    server = user_server(server_env)
+    performance = call_raw(server, "describe_xdmod").structured_content["performance"]
+    assert performance["available"] is False
+    assert "Job performance data: not available at this site" in call(server, "describe_xdmod")
