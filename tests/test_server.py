@@ -124,7 +124,7 @@ def test_find_my_job_asks_for_a_time_with_an_offset(server_env):
 def test_every_tool_is_annotated_read_only_with_a_title(server_env):
     for tool in list_tools(user_server(server_env)):
         a = tool.annotations
-        assert (a.read_only_hint, a.destructive_hint, a.idempotent_hint, a.open_world_hint) == (True, False, True, True), tool.name
+        assert (a.read_only_hint, a.destructive_hint, a.idempotent_hint, a.open_world_hint) == (True, False, True, False), tool.name
         assert tool.title, tool.name
 
 
