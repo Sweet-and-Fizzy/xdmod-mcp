@@ -566,8 +566,10 @@ def _catalog_texts(catalog: Catalog, answer: answers.Catalog, site_name: str) ->
     return render(False), render(True)
 
 
-# All five tools only read from XDMoD, so every one carries the same hints.
-READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
+# All five tools only read from the site's own XDMoD, at the address in the
+# site's settings, so every one carries the same hints: read-only, and a
+# closed world, since no tool reaches an address a caller gives it.
+READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
 DESCRIBE_XDMOD = (
     "Lists what this site's XDMoD can answer: the realms (kinds of data, such as Jobs), the statistics "
