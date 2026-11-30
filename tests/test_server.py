@@ -368,6 +368,36 @@ def test_my_usage_unknown_name_in_a_string_gives_the_clear_error(demo, clusters)
     assert "Traceback" not in text and not demo.data_requests
 
 
+@pytest.mark.parametrize("clusters", ["hpc,owens", " hpc , owens ", '"hpc"'])
+def test_my_usage_clusters_takes_a_comma_list_or_a_json_string(demo, clusters):
+    r = call_raw(demo.server(), "my_usage", **DEMO_CALL, clusters=clusters)
+    assert not r.is_error, r.content[0].text
+    wanted = {"hpc"} if clusters == '"hpc"' else {"hpc", "owens"}
+    asked = {q.url.params["resource_filter"] for q in demo.data_requests if "username_filter" in q.url.params}
+    assert asked == ({"13"} if wanted == {"hpc"} else {"13", "1"})
+
+
+@pytest.mark.parametrize("clusters", ["[]", "[[\"hpc\"]]", "hpc,nowhere", ",", ""])
+def test_my_usage_clusters_rejects_an_empty_or_nested_list(demo, clusters):
+    r = call_raw(demo.server(), "my_usage", **DEMO_CALL, clusters=clusters)
+    assert r.is_error and "Traceback" not in r.content[0].text and not demo.data_requests
+
+
+def test_my_usage_clusters_with_a_repeated_name_asks_once(demo):
+    r = call_raw(demo.server(), "my_usage", **DEMO_CALL, clusters=["hpc", "hpc"])
+    assert not r.is_error
+    asked = [q for q in demo.data_requests if "username_filter" in q.url.params and q.url.params["dataset_type"] == "aggregate"
+             and q.url.params["statistic"] == "total_cpu_hours"]
+    assert len(asked) == 1
+
+
+def test_my_usage_clusters_description_names_the_clusters_and_says_omit_for_all(demo):
+    prop = tool_schema(demo.server(), "my_usage")["properties"]["clusters"]
+    string = next(b for b in prop["anyOf"] if b.get("type") == "string")
+    assert "hpc" in string["description"] and "owens" in string["description"]
+    assert "every cluster" in prop["description"] and "omit" in prop["description"].lower()
+
+
 def test_usage_tools_take_a_period(demo):
     for name in ("site_usage", "my_usage"):
         prop = tool_schema(demo.server(), name)["properties"]["period"]

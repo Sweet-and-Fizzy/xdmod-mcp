@@ -370,8 +370,11 @@ class DemoEnv:
             data = json.loads(response.text)
             names = {c["dataIndex"]: c["header"][1:].split("] ")[0] for c in data.get("columns", [])}
             for record in data.get("records", []):
-                for key in list(record):
-                    if names.get(key) in self.stop and record["day"] > self.stop[names[key]]:
+                for key in [k for k in record if k != "day"]:
+                    # A series is named by its header, or by the resource the request is narrowed to.
+                    stopped = next((n for n in (names.get(key), DEMO_RESOURCES.get(p.get("resource_filter", "")))
+                                    if n in self.stop), None)
+                    if stopped and record["day"] > self.stop[stopped]:
                         del record[key]
             return httpx.Response(200, json=data)
         return response
@@ -387,6 +390,9 @@ class DemoEnv:
                                              "records": [{"jobsize": n, statistic: v} for n, v in self.buckets]})
         resource = DEMO_RESOURCES.get(p.get("resource_filter", ""), "hpc")
         if p.get("realm") == "SUPREMM" and not timeseries:
+            if user and group_by == "resource":
+                value = {"hpc": "31.5", "frearson": "62.25"}[resource]
+                return httpx.Response(200, json={"success": True, "records": [{"resource": resource, statistic: value}]})
             if user:
                 return httpx.Response(200, text=fixture("get_data_aggregate_supremm_user.json"))
             records = [{group_by: "cpu", statistic: "31.5"}, {group_by: "gpu", statistic: "62.25"}]
@@ -394,9 +400,9 @@ class DemoEnv:
         if statistic == "total_cpu_hours" and user and group_by == "none":
             hours = {"hpc": "120.5", "frearson": "80.25"}[resource]
             return httpx.Response(200, json={"success": True, "records": [{"none": "Screwdriver", statistic: hours}]})
-        if user and group_by == "resource" and not timeseries and statistic == "job_count":
+        if user and group_by == "resource" and not timeseries and statistic in ("job_count", "total_cpu_hours"):
             # Narrowed to one user and one resource, the only group is that resource.
-            count = {"hpc": "34", "frearson": "38"}[resource]
+            count = {"job_count": {"hpc": "34", "frearson": "38"}, "total_cpu_hours": {"hpc": "120.5", "frearson": "80.25"}}[statistic][resource]
             return httpx.Response(200, json={"success": True, "records": [{"resource": resource, statistic: count}]})
         if timeseries:
             if statistic == "avg_waitduration_hours":

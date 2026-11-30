@@ -168,21 +168,29 @@ def _shown(value: Any) -> str:
 
 
 def _name_list(value: Any) -> Any:
-    """A string stands for a list: a JSON list ('["hpc"]') is that list, any other string is one name.
+    """A string stands for a list: a JSON list ('["hpc"]') is that list, a comma-separated string is its names,
+    any other string is one name.
     Anything else goes on to validation unchanged."""
     if not isinstance(value, str):
         return value
     try:
         parsed = json.loads(value)
     except ValueError:
-        return [value]
+        return [name.strip() for name in value.split(",") if name.strip()] or [value]
+    if isinstance(parsed, str):
+        return [parsed]
     return parsed if isinstance(parsed, list) else [value]
 
 
-def _allow_name_string(schema: dict) -> None:
+def _allow_name_string(names: list[str]) -> Callable[[dict], None]:
     """Publish a plain string beside the array of names. The validator turns the string into a list and
     each name is then checked against the enum, so the schema stays loose only where the client cannot parse."""
-    schema["anyOf"].insert(1, {"type": "string", "description": "one cluster name, or a JSON list of names"})
+    listed = ", ".join(names)
+
+    def add(schema: dict) -> None:
+        schema["anyOf"].insert(1, {"type": "string", "description":
+                                   f"one of: {listed}; or several separated by commas, or a JSON list of them"})
+    return add
 
 
 class StrictTool(Tool):
@@ -852,9 +860,9 @@ def build_server(
             ctx: Context,
             realm: Realm, statistic: Statistic, group_by: GroupBy, start: Start, end: End,
             clusters: Annotated[list[ClusterName] | None, BeforeValidator(_name_list), Field(
-                description="Optional: the clusters to report, each a name from describe_xdmod; defaults to all. "
+                description="Optional: the clusters to report, each a name from describe_xdmod. Omit it to get every cluster. "
                             "A list of names, or a string holding one cluster name or a JSON list of names.",
-                examples=[[cluster_example]], json_schema_extra=_allow_name_string,
+                examples=[[cluster_example]], json_schema_extra=_allow_name_string(names),
             )] = None,
             period: Period = "total",
             response_format: Format = "concise",

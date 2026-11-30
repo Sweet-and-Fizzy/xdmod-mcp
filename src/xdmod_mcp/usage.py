@@ -438,9 +438,10 @@ def my_usage(
     if several:
         notes.append("rows are per cluster and not summed, because some statistics (averages) cannot be added")
     own = ["your own jobs"]
-    # The probe's last days, by the names the chart uses: a cluster, or with a resource group-by the resource.
+    # The probe's last days, by the names the chart uses: a cluster, or on a single cluster's resource
+    # group-by the resource. Several clusters by resource draw the per-cluster chart, named by cluster.
     days = {c: fresh[rid] for c, rid in resource_ids.items()}
-    if group_by == "resource":
+    if group_by == "resource" and not several:
         days = {str(row["resource"]): fresh[resource_ids[c]] for c, rs in found.items() for row in rs}
     probed = _probed(realm, days, today)
 
@@ -457,6 +458,8 @@ def my_usage(
             # The text lists the clusters in the chart's order.
             order = {c: n for n, (c, _) in enumerate(kept)}
             rows.sort(key=lambda row: order.get(row["cluster"], len(order)))
+            if group_by == "resource":
+                rows = [{**row, "resource": row["cluster"]} for row in rows]
             return UsageAnswer(rows, fresh, None, "; ".join(notes), end, chart=chart("resource", own, others, categories=kept))
         series = {}
         for cluster, _ in kept:
@@ -469,7 +472,7 @@ def my_usage(
         payload = chart("resource", own, others, series=series)
         drawn = _drawn(series, payload)
         period_rows = [row for name, value in kept
-                       for row in _period_rows([(name, value)], series, "none", statistic, unit, first, last, cluster=name,
+                       for row in _period_rows([(name, value)], series, group_by, statistic, unit, first, last, cluster=name,
                                                drawn=drawn)]
         if others:
             notes.append(_left_out(others))
