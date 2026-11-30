@@ -1,0 +1,7 @@
+[site]
+url = "https://localhost:9007"
+name = "Local XDMoD"
+trusted_unix_user = true
+
+[site.clusters]
+owens = "frearson"

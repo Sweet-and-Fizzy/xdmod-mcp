@@ -1,0 +1,43 @@
+{
+ "metaData": {
+  "totalProperty": "total",
+  "messageProperty": "message",
+  "root": "records",
+  "id": "id",
+  "fields": [
+   {
+    "name": "resource",
+    "type": "string",
+    "sortDir": "DESC"
+   },
+   {
+    "name": "job_count",
+    "type": "float",
+    "sortDir": "DESC"
+   }
+  ],
+  "sortInfo": {
+   "field": "job_count",
+   "direction": "desc"
+  }
+ },
+ "message": "<ul><li><b>Resource</b>: A resource is a remote computer that can run jobs.</li><li><b>Number of Jobs Ended</b>: The total number of Screwdriver jobs that ended within the selected duration.</li></ul>",
+ "success": true,
+ "total": "3",
+ "records": [
+  {
+   "resource": "mortorq",
+   "job_count": "26240"
+  },
+  {
+   "resource": "frearson",
+   "job_count": "15347"
+  },
+  {
+   "resource": "robertson",
+   "job_count": "14395"
+  }
+ ],
+ "restrictedByRoles": false,
+ "roleRestrictionsMessage": ""
+}
