@@ -398,8 +398,9 @@ def my_usage(
     user's username and that cluster's resource ID, rows kept per cluster.
 
     The chart has one bar or line per cluster when there is no group-by, with the dimension
-    called resource; with a group-by it charts one cluster's groups, and across several
-    clusters there is no chart, since their groups can't share one ranking."""
+    called resource; grouped by resource across several clusters it is the same chart, since each
+    cluster's only group is its own resource. With another group-by it charts one cluster's groups,
+    and across several clusters there is no chart, since their groups can't share one ranking."""
     username = identity.username()
     if not username:
         raise NoIdentityError(identity.reason())
@@ -448,9 +449,10 @@ def my_usage(
                       dimension in ("username", "resource") and group_by != "none", others, None,
                       probed=probed, **data)
 
-    if group_by == "none":
-        # One bar or line per cluster, named by cluster, ranked by value.
-        kept, others = _rank([(c, v) for c, rs in found.items() for _, v in aggregate_values(rs, "none", statistic)])
+    if group_by == "none" or (group_by == "resource" and several):
+        # One bar or line per cluster, named by cluster, ranked by value. Grouped by resource, each
+        # cluster's one group is its own resource, so it is this same chart.
+        kept, others = _rank([(c, v) for c, rs in found.items() for _, v in aggregate_values(rs, group_by, statistic)])
         if unit is None:
             # The text lists the clusters in the chart's order.
             order = {c: n for n, (c, _) in enumerate(kept)}

@@ -394,6 +394,10 @@ class DemoEnv:
         if statistic == "total_cpu_hours" and user and group_by == "none":
             hours = {"hpc": "120.5", "frearson": "80.25"}[resource]
             return httpx.Response(200, json={"success": True, "records": [{"none": "Screwdriver", statistic: hours}]})
+        if user and group_by == "resource" and not timeseries and statistic == "job_count":
+            # Narrowed to one user and one resource, the only group is that resource.
+            count = {"hpc": "34", "frearson": "38"}[resource]
+            return httpx.Response(200, json={"success": True, "records": [{"resource": resource, statistic: count}]})
         if timeseries:
             if statistic == "avg_waitduration_hours":
                 return httpx.Response(200, text=fixture("get_data_timeseries_day_resource_average.json"))

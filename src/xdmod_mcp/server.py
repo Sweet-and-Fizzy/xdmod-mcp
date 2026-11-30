@@ -31,7 +31,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.tools import Tool
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
-from pydantic import ConfigDict, Field, ValidationError
+from pydantic import BeforeValidator, ConfigDict, Field, ValidationError
 
 from xdmod_mcp import __version__, answers
 from xdmod_mcp.answers import Freshness, Job, RecentJobs, Usage, UsageRow
@@ -165,6 +165,18 @@ def _enum(schema: Any) -> list | None:
 def _shown(value: Any) -> str:
     text = json.dumps(value) if not isinstance(value, str) else repr(value)
     return text if len(text) <= 60 else text[:57] + "..."
+
+
+def _name_list(value: Any) -> Any:
+    """A string stands for a list: a JSON list ('["hpc"]') is that list, any other string is one name.
+    Anything else goes on to validation unchanged."""
+    if not isinstance(value, str):
+        return value
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return [value]
+    return parsed if isinstance(parsed, list) else [value]
 
 
 class StrictTool(Tool):
@@ -833,8 +845,9 @@ def build_server(
         async def my_usage_answer(
             ctx: Context,
             realm: Realm, statistic: Statistic, group_by: GroupBy, start: Start, end: End,
-            clusters: Annotated[list[ClusterName] | None, Field(
-                description="Optional: the clusters to report, each a name from describe_xdmod; defaults to all.",
+            clusters: Annotated[list[ClusterName] | ClusterName | None, BeforeValidator(_name_list), Field(
+                description="Optional: the clusters to report, a list of names or one name, each a name from describe_xdmod; "
+                            "defaults to all.",
                 examples=[[cluster_example]],
             )] = None,
             period: Period = "total",

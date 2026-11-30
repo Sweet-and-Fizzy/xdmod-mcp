@@ -302,6 +302,36 @@ def test_my_usage_chart_link_is_null(demo):
     assert [s["name"] for s in r.structured_content["chart"]["series"]] == ["owens", "hpc"]
 
 
+def _my_usage_clusters(demo, clusters):
+    return call_raw(demo.server(), "my_usage", realm="Jobs", statistic="job_count", group_by="none",
+                    start="2026-11-02", end="2026-11-22", period="day", clusters=clusters)
+
+
+@pytest.mark.parametrize("clusters", ["hpc", '["hpc"]', ["hpc"]])
+def test_my_usage_clusters_takes_a_list_a_name_or_a_json_list(demo, clusters):
+    r = _my_usage_clusters(demo, clusters)
+    assert not r.is_error, r.content[0].text
+    assert [s["name"] for s in r.structured_content["chart"]["series"]] == ["hpc"]
+
+
+def test_my_usage_clusters_as_a_json_list_of_two_names(demo):
+    r = _my_usage_clusters(demo, '["hpc", "owens"]')
+    assert not r.is_error, r.content[0].text
+    assert {s["name"] for s in r.structured_content["chart"]["series"]} == {"hpc", "owens"}
+
+
+@pytest.mark.parametrize("clusters", ["nowhere", '["nowhere"]', '["hpc", "nowhere"]', "[1]", "[", '{"a": 1}', 5, [1]])
+def test_my_usage_clusters_still_rejects_what_is_not_a_cluster_name(demo, clusters):
+    r = _my_usage_clusters(demo, clusters)
+    assert r.is_error and "clusters" in r.content[0].text and "hpc" in r.content[0].text
+
+
+def test_my_usage_clusters_schema_allows_a_list_or_a_name_and_keeps_the_enum(demo):
+    prop = tool_schema(demo.server(), "my_usage")["properties"]["clusters"]
+    text = json.dumps(prop)
+    assert '"array"' in text and '"string"' in text and '"hpc"' in text and '"owens"' in text
+
+
 def test_usage_tools_take_a_period(demo):
     for name in ("site_usage", "my_usage"):
         prop = tool_schema(demo.server(), name)["properties"]["period"]

@@ -217,6 +217,19 @@ def test_my_usage_across_two_clusters_with_a_group_by_has_no_chart(demo):
     assert {row["cluster"] for row in answer.rows} == {"hpc", "owens"}
 
 
+def test_my_usage_across_two_clusters_by_resource_charts_one_series_per_cluster(demo):
+    answer = my_usage(*demo.args(group_by="resource"), period="week")
+    chart = answer.chart
+    assert chart is not None and chart["dimension"]["name"] == "resource"
+    assert [s["name"] for s in chart["series"]] == ["owens", "hpc"]  # 38 jobs on frearson, 34 on hpc
+    bars = my_usage(*demo.args(group_by="resource")).chart
+    assert bars["categories"] == [{"name": "owens", "value": 38}, {"name": "hpc", "value": 34}]
+
+
+def test_my_usage_across_two_clusters_by_queue_over_weeks_has_no_chart(demo):
+    assert my_usage(*demo.args(group_by="queue"), period="week").chart is None
+
+
 def test_my_usage_with_a_group_by_on_one_cluster_charts_the_group_by(demo):
     answer = my_usage(*demo.args(clusters=["hpc"], group_by="queue"), period="day")
     assert [s["name"] for s in answer.chart["series"]] == ["cpu", "gpu", "debug"]
