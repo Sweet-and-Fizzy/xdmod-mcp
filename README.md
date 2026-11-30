@@ -69,6 +69,14 @@ Without a token or without `trusted_unix_user`, the server still runs and the pe
 
 `find_my_job` ends in one of three states. `found` returns the job's details. `not_loaded_yet` means the job is newer than the data XDMoD has loaded, so it may appear later. `not_found` means no such job among your jobs. "Not found" also covers a job that exists but belongs to someone else, so the answer does not reveal other users' jobs. Every answer says how recent the cluster's data is.
 
+## Job performance
+
+Where a site's XDMoD has job performance data (the SUPReMM realm), `describe_xdmod` says so in its `performance` block, and the job tools add each job's performance summary: how busy the CPUs were and how idle, peak memory, GPU use where the job had GPUs (on sites where XDMoD's GPU statistic is the first GPU's utilization, that figure reflects that GPU only), and the application XDMoD recognized. `find_my_job` gives the full line and `my_recent_jobs` a short one. Peak memory is a share of the node's memory, because that is what XDMoD measures it against. The job's own memory request is shown beside it, so the two numbers are not mistaken for each other. The answer gives XDMoD's numbers as measures and passes no judgment on the job.
+
+Not every job has a summary. Summaries can arrive later than accounting, and some jobs never get one. A job without one reads "no performance summary" and is a different case from a measure that XDMoD left empty, which reads "not recorded". At a site with no job performance data the line is left out.
+
+`site_usage` and `my_usage` take plain role names for realm `SUPREMM` in place of a site's statistic IDs: `cpu_user`, `cpu_idle`, `cpu_imbalance`, `peak_memory`, `memory_per_core`, `gpu_use` and `wall_time_accuracy`. `describe_xdmod` lists which statistic each role maps to at the site, and any role the site lacks. Per-user requests always carry the signed-in user's username and one resource. `site_usage` on this realm needs a token, and XDMoD shows performance only for the jobs the account may see, which for most people is their own jobs. Performance statistics can't be broken down by person in `site_usage`; use `my_usage` for your own jobs.
+
 ## Public mode
 
 With no token, the statistics, realms and group-bys come from a built-in list, because XDMoD's descriptor needs a token. With a token they come from XDMoD itself.

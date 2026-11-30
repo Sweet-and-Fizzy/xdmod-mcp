@@ -1,6 +1,6 @@
 import time
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -56,12 +56,13 @@ class JobsEnv:
         o.update(overrides)
         self.fresh = o.pop("fresh", self.fresh)
         return (self.client, self.resources, o["identity"], o["cluster"], o["job_id"], o["submitted_at"],
-                o["started_at"], o["wallclock_seconds"], o["today"], self.site, self.cache)
+                o["started_at"], o["wallclock_seconds"], o["today"], self.site, self.cache, _catalog_from("get_dw_descripter.json"))
 
     def recent_args(self, **overrides) -> tuple:
         o = {"identity": FixedIdentity("jsmith"), "cluster": "owens", "days": 14, "today": date(2017, 1, 9)}
         o.update(overrides)
-        return (self.client, self.resources, o["identity"], o["cluster"], o["days"], o["today"], self.site, self.cache)
+        return (self.client, self.resources, o["identity"], o["cluster"], o["days"], o["today"], self.site, self.cache,
+                _catalog_from("get_dw_descripter.json"))
 
 
 @pytest.fixture
@@ -124,7 +125,7 @@ def usage_env(tmp_path) -> UsageEnv:
 PEOPLE = [{"id": "11", "name": "Smith, A"}, {"id": "12", "name": "Smith, B"}]
 
 
-def serve_xdmod(request: httpx.Request) -> httpx.Response:
+def serve_xdmod(request: httpx.Request, descriptor: str = "get_dw_descripter.json") -> httpx.Response:
     """The recorded fixtures behind every XDMoD endpoint the server and CLI touch."""
     params = request.url.params
     if request.url.path.endswith("raw-data"):
@@ -136,7 +137,7 @@ def serve_xdmod(request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, text=json.dumps({"data": [{"id": "5", "name": "jsmith"}]}))
         return httpx.Response(200, text=fixture("get_dimension_resource.json"))
     if params.get("operation") == "get_dw_descripter":
-        return httpx.Response(200, text=fixture("get_dw_descripter.json"))
+        return httpx.Response(200, text=fixture(descriptor))
     if params.get("dataset_type") == "timeseries":
         records = [{"day": "2016-12-30", "dimension_column_0": "10"}]
         return httpx.Response(200, text=json.dumps({"success": True, "records": records}))
@@ -151,10 +152,11 @@ class ServerEnv:
         self.tmp_path = tmp_path
         self.site = Site(url="https://x", name="Test", clusters={"owens": "frearson", "pitzer": "mortorq"})
         self.today = date(2017, 1, 9)
+        self.descriptor = "get_dw_descripter.json"
 
     def _serve(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
-        return serve_xdmod(request)
+        return serve_xdmod(request, self.descriptor)
 
     def args(self, identity=None, token: str | None = "7.s") -> tuple:
         client = Client("https://x", token, transport=httpx.MockTransport(self._serve))
@@ -312,8 +314,21 @@ class DemoEnv:
         self.today = date(2026, 11, 28)
         self.cache = DiskCache(tmp_path, "demo")
         self.client = Client("https://xdmod.example", "7.s", transport=httpx.MockTransport(self.serve))
+        self.descriptor = "get_dw_descripter.json"
         self.catalog = load_catalog(self.client, self.cache)
         self.resources = Resources(self.site, self.client)
+        self.raw_texts = {"Jobs": fixture_text("raw_jobs_jesse_hpc.txt"), "SUPREMM": fixture_text("raw_supremm_user.txt")}
+
+    def use_supremm(self, gpu: bool = True) -> None:
+        """Serve the descriptor of an XDMoD with the SUPREMM realm; without `gpu`, minus every GPU-use statistic."""
+        from xdmod_mcp.performance import ROLES
+
+        self.descriptor = "get_dw_descripter_supremm.json"
+        self.cache = DiskCache(self.tmp_path, "supremm")  # the server must not read the plain descriptor cached earlier
+        self.catalog = load_catalog(self.client, self.cache)
+        if not gpu:
+            for sid in ROLES["gpu_use"]:
+                self.catalog.realms["SUPREMM"].statistics.pop(sid, None)
 
     def use_queues(self, count: int) -> None:
         self.queues = [(f"q{n}", f"queue-{n:02d}", n) for n in range(1, count + 1)]
@@ -321,8 +336,10 @@ class DemoEnv:
     def serve(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
         p = request.url.params
+        if request.url.path.endswith("raw-data"):
+            return httpx.Response(200, text=self.raw_texts[p["realm"]])
         if p.get("operation") == "get_dw_descripter":
-            return httpx.Response(200, text=fixture("get_dw_descripter.json"))
+            return httpx.Response(200, text=fixture(self.descriptor))
         if p.get("operation") == "get_dimension":
             if p.get("dimension_id") == "jobsize":
                 return httpx.Response(200, text=fixture("get_dimension_jobsize.json"))
@@ -369,6 +386,11 @@ class DemoEnv:
             return httpx.Response(200, json={"success": True,
                                              "records": [{"jobsize": n, statistic: v} for n, v in self.buckets]})
         resource = DEMO_RESOURCES.get(p.get("resource_filter", ""), "hpc")
+        if p.get("realm") == "SUPREMM" and not timeseries:
+            if user:
+                return httpx.Response(200, text=fixture("get_data_aggregate_supremm_user.json"))
+            records = [{group_by: "cpu", statistic: "31.5"}, {group_by: "gpu", statistic: "62.25"}]
+            return httpx.Response(200, json={"success": True, "records": records})
         if statistic == "total_cpu_hours" and user and group_by == "none":
             hours = {"hpc": "120.5", "frearson": "80.25"}[resource]
             return httpx.Response(200, json={"success": True, "records": [{"none": "Screwdriver", statistic: hours}]})
@@ -432,6 +454,21 @@ class DemoEnv:
         return (self.client, self.catalog, self.resources, FixedIdentity("jesse"), list(clusters), o["realm"],
                 o["statistic"], o["group_by"], o["start"], o["end"], self.today, self.cache)
 
+    def raw_requests(self, realm: str) -> list[httpx.Request]:
+        return [r for r in self.seen if r.url.path.endswith("raw-data") and r.url.params["realm"] == realm]
+
+    def job_args(self, job_id: str = "4300019", **overrides) -> tuple:
+        """find_job's arguments for jesse's jobs on hpc; 4300019 started 2026-11-28 16:08:28 UTC and ran 20 seconds."""
+        o = {"started_at": datetime(2026, 11, 28, 16, 8, 28, tzinfo=timezone.utc), "wallclock_seconds": 20,
+             "today": date(2026, 11, 30)}
+        o.update(overrides)
+        return (self.client, self.resources, FixedIdentity("jesse"), "hpc", job_id, None, o["started_at"],
+                o["wallclock_seconds"], o["today"], self.site, self.cache, self.catalog)
+
+    def recent_args(self, days: int = 7) -> tuple:
+        return (self.client, self.resources, FixedIdentity("jesse"), "hpc", days, date(2026, 11, 30), self.site,
+                self.cache, self.catalog)
+
     def server(self, identity=None):
         from xdmod_mcp.server import build_server
 
@@ -441,3 +478,33 @@ class DemoEnv:
 @pytest.fixture
 def demo(tmp_path) -> DemoEnv:
     return DemoEnv(tmp_path)
+
+
+@pytest.fixture
+def demo_supremm(demo) -> DemoEnv:
+    demo.use_supremm()
+    return demo
+
+
+@pytest.fixture
+def demo_supremm_reused_id(demo_supremm) -> DemoEnv:
+    """4300019's summary, with an end time a day later: the same ID on another run."""
+    text = demo_supremm.raw_texts["SUPREMM"]
+    demo_supremm.raw_texts["SUPREMM"] = text.replace("1795882128", str(1795882128 + 86400))
+    return demo_supremm
+
+
+def _catalog_from(name: str):
+    from xdmod_mcp.catalog import _from_descriptor, _local
+
+    return _from_descriptor(json.loads(fixture(name)), _local())
+
+
+@pytest.fixture
+def supremm_catalog():
+    return _catalog_from("get_dw_descripter_supremm.json")
+
+
+@pytest.fixture
+def jobs_only_catalog():
+    return _catalog_from("get_dw_descripter.json")

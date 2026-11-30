@@ -6,12 +6,13 @@ written from the same instance, so the two never disagree.
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timezone
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-# XDMoD reports "Memory Used" in kilobytes and "Requested memory" in bytes; both are given here in bytes.
+# XDMoD reports "Memory Used" in kilobytes and "Requested memory" in bytes or as a string such as 256M; both are given here in bytes.
 _KB = 1024
 
 
@@ -29,10 +30,48 @@ def _number(value) -> float | None:
         return None
 
 
+def _non_negative(value) -> float | None:
+    n = _number(value)
+    return None if n is None or n < 0 else n
+
+
 def _int(value) -> int | None:
     """A count, size or duration; XDMoD writes -1 where the scheduler did not report one."""
     n = _number(value)
     return None if n is None or n < 0 else int(n)
+
+
+_MEMORY_UNITS = {"": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4}
+
+
+def _bytes(value) -> int | None:
+    """A memory request: plain bytes, or the scheduler's own string such as 256M or 1G (binary units)."""
+    if isinstance(value, str):
+        m = re.fullmatch(r"\s*([\d.]+)\s*([KMGT]?)(?:i?B)?\s*", value.strip(), re.IGNORECASE)
+        if m:
+            try:
+                return int(float(m.group(1)) * _MEMORY_UNITS[m.group(2).upper()])
+            except ValueError:
+                return None
+    return _int(value)
+
+
+def _cpu_scale(row: dict) -> float:
+    """What one unit of this row's CPU values is worth as a fraction: 0.01 when any present CPU value
+    (user, system, idle) is above 1.5, so the row is in percents, and 1 otherwise."""
+    present = [n for key in ("CPU User", "CPU System", "CPU Idle") if (n := _non_negative(row.get(key))) is not None]
+    return 0.01 if any(n > 1.5 for n in present) else 1.0
+
+
+def _scaled(value, scale: float) -> float | None:
+    n = _non_negative(value)
+    return None if n is None else n * scale
+
+
+def _gpu(value) -> float | None:
+    """XDMoD's GPU unit is percent, so the value is divided by 100."""
+    n = _non_negative(value)
+    return None if n is None else n / 100
 
 
 def _moment(value) -> datetime | None:
@@ -42,6 +81,37 @@ def _moment(value) -> datetime | None:
 
 def _text(value) -> str | None:
     return None if value is None or value == "" else str(value)
+
+
+class JobPerformance(BaseModel):
+    """What XDMoD measured over one job's run. A value XDMoD left empty is null, never 0."""
+
+    application: str | None = Field(description="The application XDMoD recognized, or null when it did not.")
+    cpu_user: float | None = Field(description="Share of CPU time in user mode, a fraction from 0 to 1.")
+    cpu_system: float | None = Field(description="Share of CPU time spent in the system, a fraction from 0 to 1.")
+    cpu_idle: float | None = Field(description="Share of CPU time spent idle, a fraction from 0 to 1.")
+    cpu_user_cov: float | None = Field(description="Coefficient of variation of CPU use over the run.")
+    peak_memory_of_node: float | None = Field(
+        description="Peak memory used as a fraction of the node's memory. XDMoD measures it against the node, "
+                    "not against what the job requested.")
+    memory_used_per_core: int | None = Field(description="Memory used per core in bytes.")
+    gpu_utilization: float | None = Field(description="Share of GPU time in use, a fraction from 0 to 1.")
+
+    @classmethod
+    def from_row(cls, row: dict) -> JobPerformance:
+        """A summary from one row of XDMoD's SUPREMM raw data, where every value is a string or null."""
+        app = _text(row.get("Application"))
+        scale = _cpu_scale(row)
+        return cls(
+            application=None if app in (None, "NA") else app,
+            cpu_user=_scaled(row.get("CPU User"), scale),
+            cpu_system=_scaled(row.get("CPU System"), scale),
+            cpu_idle=_scaled(row.get("CPU Idle"), scale),
+            cpu_user_cov=_non_negative(row.get("CPU User cov")),
+            peak_memory_of_node=_non_negative(row.get("Peak Memory Usage Ratio")),
+            memory_used_per_core=_int(row.get("Memory Used")),
+            gpu_utilization=_gpu(row.get("Average GPU utilization")),
+        )
 
 
 class Job(BaseModel):
@@ -60,6 +130,13 @@ class Job(BaseModel):
     memory_used: int | None = Field(description="Memory used in bytes, as the scheduler reports it.")
     requested_memory: int | None = Field(description="Memory requested in bytes.")
     wait_seconds: int | None = Field(description="Time in the queue in seconds.")
+    performance: JobPerformance | None = Field(
+        default=None, description="What XDMoD measured over the run, when it has a summary for this job.")
+    performance_state: Literal["summarized", "none", "unread", "not_available"] = Field(
+        default="not_available",
+        description="summarized when performance is given; none when this site has job performance data but "
+                    "no summary for this job; unread when the summaries could not be read in full, so this job's "
+                    "summary is unknown; not_available when the site has no job performance data.")
 
     @classmethod
     def from_row(cls, row: dict) -> Job:
@@ -79,7 +156,7 @@ class Job(BaseModel):
             wall_seconds=_int(row.get("Wall Time")),
             requested_wall_seconds=_int(row.get("Requested Wall Time")),
             memory_used=None if used_kb is None else used_kb * _KB,
-            requested_memory=_int(row.get("Requested memory")),
+            requested_memory=_bytes(row.get("Requested memory")),
             wait_seconds=_int(row.get("Wait Time")),
         )
 
@@ -150,6 +227,15 @@ class Cluster(BaseModel):
     resource: str = Field(description="The XDMoD resource it maps to.")
 
 
+class Performance(BaseModel):
+    available: bool = Field(description="Whether this XDMoD has job performance data, such as CPU and memory use.")
+    statistics: dict[str, str | None] = Field(
+        description="Each plain role, such as cpu_idle or peak_memory, mapped to this XDMoD's statistic ID, "
+                    "or null when this XDMoD has none."
+    )
+    note: str = ""
+
+
 class Catalog(BaseModel):
     realms: list[RealmInfo]
     source: Literal["xdmod", "built-in"] = Field(
@@ -159,4 +245,5 @@ class Catalog(BaseModel):
     freshness: list[Freshness]
     per_user: bool = Field(description="Whether find_my_job, my_recent_jobs and my_usage are available.")
     per_user_reason: str | None = Field(description="Why the per-user tools are off, when they are.")
+    performance: Performance
     note: str = ""

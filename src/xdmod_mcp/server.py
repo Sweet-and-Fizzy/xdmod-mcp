@@ -41,6 +41,7 @@ from xdmod_mcp.client import Client, XdmodError
 from xdmod_mcp.config import ConfigError, Site
 from xdmod_mcp.identity import Identity
 from xdmod_mcp.jobs import MAX_RECENT_DAYS, NoIdentityError, find_job, recent_jobs
+from xdmod_mcp.performance import has_performance, resolve_statistic, role_statistics
 from xdmod_mcp.names import Ambiguous, NoMatch
 from xdmod_mcp.resources import Resources, UnknownCluster
 from xdmod_mcp.chart_input import MAX_SERIES
@@ -293,6 +294,62 @@ def _size(nbytes: int | None) -> str:
     return f"{nbytes:.0f} {unit}" if unit == "B" else f"{nbytes:.1f} {unit}"
 
 
+def _percent(fraction: float | None) -> str:
+    return "not recorded" if fraction is None else f"{fraction * 100:.0f}%"
+
+
+def _requested(nbytes: int | None) -> str:
+    return _size(nbytes).replace(".0 ", " ")
+
+
+def _peak_memory(job: Job, p: answers.JobPerformance) -> str:
+    """The peak-memory phrase every view uses: a share of the node's memory, with what the job asked
+    for beside it so a job that ran out of memory does not read as barely using it."""
+    if job.requested_memory is not None:
+        basis = f"XDMoD measures against the node; this job asked for {_requested(job.requested_memory)}"
+    else:
+        basis = "XDMoD measures against the node, not the job's request"
+    peak = "not recorded" if p.peak_memory_of_node is None else f"{_percent(p.peak_memory_of_node)} of the node's memory"
+    return f"peak memory {peak} ({basis})"
+
+
+UNREAD = "performance summary could not be read"
+
+
+def _performance(job: Job) -> str | None:
+    """The job's measures as XDMoD gives them, or None at a site with no job performance data.
+    Peak memory is a share of the node's memory, and XDMoD gives no verdict on any measure."""
+    if job.performance_state == "not_available":
+        return None
+    if job.performance_state == "unread":
+        return UNREAD
+    p = job.performance
+    if p is None:
+        return "no performance summary (summaries can arrive later than accounting, and not every job gets one)"
+    parts = [f"CPU busy {_percent(p.cpu_user)}, idle {_percent(p.cpu_idle)}", _peak_memory(job, p)]
+    if p.gpu_utilization is not None:
+        parts.append(f"GPU use {_percent(p.gpu_utilization)}")
+    if p.application:
+        parts.append(f"application {p.application}")
+    return "; ".join(parts)
+
+
+def _job_summary_performance(job: Job) -> str | None:
+    if job.performance_state == "not_available":
+        return None
+    if job.performance_state == "unread":
+        return UNREAD
+    p = job.performance
+    if p is None:
+        return "no performance summary"
+    cpu = "CPU use not recorded" if p.cpu_user is None else f"CPU {_percent(p.cpu_user)} busy"
+    return f"{cpu}, {_peak_memory(job, p)}" + ("" if p.gpu_utilization is None else f", GPU {_percent(p.gpu_utilization)}")
+
+
+def _cores(n: int) -> str:
+    return f"{n} core" if n == 1 else f"{n} cores"
+
+
 def _job_summary(job: Job) -> str:
     parts = [job.exit_state or "state unknown", f"ended {_when(job.ended)}"]
     if job.wall_seconds is not None:
@@ -301,14 +358,16 @@ def _job_summary(job: Job) -> str:
             ran += f" of {_duration(job.requested_wall_seconds)} requested"
         parts.append(ran)
     if job.cores is not None:
-        parts.append(f"{job.cores} cores" + (f" of {job.requested_cores} requested" if job.requested_cores is not None else ""))
+        parts.append(_cores(job.cores) + (f" of {job.requested_cores} requested" if job.requested_cores is not None else ""))
     if job.queue:
         parts.append(f"queue {job.queue}")
+    if (perf := _job_summary_performance(job)) is not None:
+        parts.append(perf)
     return f"{job.job_id}: " + ", ".join(parts)
 
 
 def _job_detail(job: Job) -> list[str]:
-    return [
+    lines = [
         f"Job {job.job_id}",
         f"  resource: {job.resource}; queue: {job.queue}",
         f"  exit state: {job.exit_state}; exit code: {job.exit_code}",
@@ -318,6 +377,9 @@ def _job_detail(job: Job) -> list[str]:
         f"  cores: {job.cores} used of {job.requested_cores} requested",
         f"  memory: {_size(job.memory_used)} used of {_size(job.requested_memory)} requested",
     ]
+    if (perf := _performance(job)) is not None:
+        lines.append(f"  performance: {perf}")
+    return lines
 
 
 def _number(value: float | None) -> str:
@@ -327,12 +389,13 @@ def _number(value: float | None) -> str:
 
 
 def _usage(answer: UsageAnswer, statistic: str, group_by: str, names: Callable[[str], str],
-           narrow: str) -> Usage:
+           narrow: str, key: str | None = None) -> Usage:
+    """`key` is the statistic ID the rows are keyed by, when `statistic` is a role name that stands for it."""
     rows = []
     for row in answer.rows:
         cluster = row.get("cluster")
         group = None if group_by == "none" else (None if row.get(group_by) is None else str(row.get(group_by)))
-        raw = row.get(statistic)
+        raw = row.get(key or statistic)
         try:
             value = None if raw in (None, "") else float(str(raw).replace(",", ""))
         except ValueError:
@@ -394,6 +457,26 @@ def _usage_heading(answer: UsageAnswer, what: str, period: str, first: date, las
     return f"{what}{by}, {answer.start or first} to {answer.end or last}"
 
 
+def _stated(catalog: Catalog, realm: str, statistic: str, sid: str) -> str:
+    """The statistic as the answer names it. Given as a role, it is followed by the ID it resolved to and
+    XDMoD's label for it, so the unit of a bare number is visible."""
+    if sid == statistic:
+        return statistic
+    label = catalog.realms[realm].statistics.get(sid)
+    return f"{statistic} ({sid}: {label})" if label else f"{statistic} ({sid})"
+
+
+def _performance_lines(performance: answers.Performance) -> list[str]:
+    if not performance.available:
+        return ["Job performance data: not available at this site."]
+    present = [f"{role} → {sid}" for role, sid in performance.statistics.items() if sid]
+    absent = [role for role, sid in performance.statistics.items() if not sid]
+    lines = ["Job performance data: available. " + "; ".join(present) + "."]
+    if absent:
+        lines.append("  Not at this site: " + ", ".join(absent) + ".")
+    return lines
+
+
 def _catalog_texts(catalog: Catalog, answer: answers.Catalog, site_name: str) -> tuple[str, str]:
     def render(detailed: bool) -> str:
         lines = [f"XDMoD at {site_name}."]
@@ -414,6 +497,7 @@ def _catalog_texts(catalog: Catalog, answer: answers.Catalog, site_name: str) ->
                 lines.append("  Statistics: " + ", ".join(f"{s.id} ({s.label})" for s in realm.statistics))
             lines.append("  Group-bys: " + ", ".join(f"{g.id} ({g.label})" for g in realm.group_bys))
         lines.append("")
+        lines += _performance_lines(answer.performance)
         lines.append("Clusters: " + (", ".join(f"{c.name} (XDMoD resource {c.resource})" for c in answer.clusters)
                                      or "none are configured"))
         by_resource = {c.resource: c.name for c in answer.clusters}
@@ -437,7 +521,8 @@ DESCRIBE_XDMOD = (
     "may not be loaded yet. "
     "It does not return usage numbers or individual jobs: use site_usage, my_usage or my_recent_jobs for those. "
     "It also says whether the per-user tools are available, which they are only when the site connected a token. "
-    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
+    "Where the site has job performance data, find_my_job and my_recent_jobs give each job's performance summary; "
+    "performance over time, such as memory use through a run, is a limit of these tools, not of XDMoD. "
     "response_format detailed adds each statistic's description and the full result as JSON in a second text part."
 )
 
@@ -445,7 +530,10 @@ SITE_USAGE = (
     "Answers a site-wide usage question from XDMoD's public view, such as total CPU hours by queue in a month. "
     "Use it for how the whole site is used; use my_usage instead for your own totals. "
     "It never returns another user's individual jobs. "
-    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
+    "For job performance statistics (CPU idle, peak memory, GPU use) in the SUPREMM realm, give a role from describe_xdmod's "
+    "performance list as `statistic`; XDMoD shows them only for the jobs your XDMoD account may see, which for most "
+    "people is their own jobs. Performance statistics aren't broken down by person; use my_usage for your own jobs. "
+    "These tools don't give per-job detail over time. "
     "`realm` is the kind of data (for example Jobs), `statistic` is the measure to report (for example job_count "
     "or total_cpu_hours), and `group_by` is how to split the result (for example resource or queue; "
     "none means no split, when describe_xdmod lists it). XDMoD calls a cluster or partition a resource. "
@@ -475,7 +563,12 @@ FIND_MY_JOB = (
     "that does not exist. "
     "A job that finished in the last day may not be loaded into XDMoD yet, and the answer says so when that "
     "is the likely reason. "
-    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
+    "Where the site's XDMoD has job performance data, the job comes with its performance summary: how busy and idle "
+    "its CPUs were, its peak memory as a share of the node's memory (XDMoD measures it against the node, not the "
+    "job's request) and GPU use, or it says the job has no summary. "
+    "A value XDMoD did not record is reported as not recorded, never as 0. "
+    "These tools don't return performance over time, such as memory use through the run; that is a limit of this "
+    "tool, not of XDMoD. "
     "response_format detailed adds every field of the job and the full result as JSON."
 )
 
@@ -486,7 +579,11 @@ MY_RECENT_JOBS = (
     "`cluster` must be one that describe_xdmod lists (XDMoD calls these resources). "
     "`days` is how far back to look, up to 60, and defaults to 14. "
     "It never returns other users' jobs. "
-    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
+    "Where the site's XDMoD has job performance data, each job comes with its performance summary, or says it has "
+    "none: CPU busy share, peak memory as a share of the node's memory (XDMoD measures it against the node, not "
+    "the job's request) and GPU use. "
+    "These tools don't return performance over time, such as memory use through the run; that is a limit of this "
+    "tool, not of XDMoD. "
     "XDMoD loads data periodically, often nightly, so a job from the last day may be missing. "
     "At most 50 jobs are listed, and the answer says when there were more. "
     "response_format detailed adds every field of each job and the full result as JSON."
@@ -504,7 +601,9 @@ MY_USAGE = (
     "at this site. "
     "It only answers about the signed-in user, never other users, and data from the last day or so may not "
     "be loaded yet. "
-    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
+    "For job performance statistics (CPU idle, peak memory, GPU use) in the SUPREMM realm, give a role from describe_xdmod's "
+    "performance list as `statistic`; the answer covers your own jobs on each cluster. "
+    "These tools don't give per-job detail over time. "
     "`period` is total (the default), or day, week or month to add each row's value in every period; by "
     f"period, only the top {MAX_SERIES} rows of each cluster by their value over the range are given, and the answer says "
     "how many more were left out. Weeks start Monday and are offered only for totals, not averages. "
@@ -549,7 +648,9 @@ def build_server(
         description="A cluster name from describe_xdmod.", examples=[cluster_example], json_schema_extra=cluster_enum,
     )]
     Realm = Annotated[str, Field(description="A realm ID from describe_xdmod.", examples=["Jobs"])]
-    Statistic = Annotated[str, Field(description="A statistic ID from describe_xdmod for the realm.",
+    Statistic = Annotated[str, Field(description="A statistic ID from describe_xdmod for the realm. For the SUPREMM realm, a role from "
+                                     "describe_xdmod's performance list (cpu_idle, peak_memory, gpu_use, ...) "
+                                     "may be given instead of an ID.",
                                      examples=["total_cpu_hours"])]
     GroupBy = Annotated[str, Field(description="A group-by ID from describe_xdmod for the realm, or none.",
                                    examples=["resource"])]
@@ -588,6 +689,7 @@ def build_server(
                     notes.append(f"freshness of {cluster} is unknown: {e}")
             if not site.clusters:
                 notes.append("data freshness is unknown because no clusters are configured")
+            available = has_performance(catalog)
             model = answers.Catalog(
                 realms=[
                     answers.RealmInfo(
@@ -601,6 +703,7 @@ def build_server(
                 source=catalog.source, clusters=clusters, freshness=fresh,
                 per_user=identity.username() is not None,
                 per_user_reason=None if identity.username() is not None else identity.reason(),
+                performance=answers.Performance(available=available, statistics=role_statistics(catalog)),
                 note="; ".join(notes),
             )
             return _result(model, *_catalog_texts(catalog, model, site.name), response_format)
@@ -622,11 +725,12 @@ def build_server(
             catalog = load_catalog(client, cache)
             first, last = _day(start, "start"), _day(end, "end")
             answer = site_usage(client, catalog, realm, statistic, group_by, first, last, filters or {}, site, today(), cache,
-                                period=period)
+                                period=period, identity=identity)
             if catalog.note:
                 answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
-            usage = _usage(answer, statistic, group_by, resource_names(), "a filter, a shorter period or a different group-by")
-            heading = _usage_heading(answer, f"{statistic} by {group_by}", period, first, last) + ", across the site:"
+            sid = resolve_statistic(catalog, realm, statistic)
+            usage = _usage(answer, statistic, group_by, resource_names(), "a filter, a shorter period or a different group-by", sid)
+            heading = _usage_heading(answer, f"{_stated(catalog, realm, statistic, sid)} by {group_by}", period, first, last) + ", across the site:"
             return _result(usage, *_usage_texts(usage, heading), response_format)
 
         return await _in_thread(ctx, work)
@@ -659,12 +763,13 @@ def build_server(
             response_format: Format = "concise",
         ) -> Annotated[CallToolResult, answers.JobAnswer]:
             def work(search: Search) -> CallToolResult:
+                catalog = load_catalog(client, cache)
                 found = find_job(
                     client, resources, identity, cluster, job_id, _moment(submitted_at, "submitted_at"),
                     _moment(started_at, "started_at"), wallclock_seconds, today(), site, cache,
-                    on_rows=search.on_rows, should_stop=search.should_stop,
+                    catalog, on_rows=search.on_rows, should_stop=search.should_stop,
                 )
-                job = Job.from_row(found.job) if found.job else None
+                job = found.job
                 model = answers.JobAnswer(state=found.state, job=job, freshness=job_freshness(cluster, found.fresh_through),
                                           note=found.note)
                 headline = {
@@ -694,9 +799,9 @@ def build_server(
             response_format: Format = "concise",
         ) -> Annotated[CallToolResult, RecentJobs]:
             def work(search: Search) -> CallToolResult:
-                rows, fresh, note = recent_jobs(client, resources, identity, cluster, days, today(), site, cache,
-                                                on_rows=search.on_rows, should_stop=search.should_stop)
-                jobs = [Job.from_row(r) for r in rows]
+                catalog = load_catalog(client, cache)
+                jobs, fresh, note = recent_jobs(client, resources, identity, cluster, days, today(), site, cache,
+                                                catalog, on_rows=search.on_rows, should_stop=search.should_stop)
                 notes = [note] if note else []
                 truncated = len(jobs) > MAX_JOBS
                 if truncated:
@@ -739,8 +844,9 @@ def build_server(
                 )
                 if catalog.note:
                     answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
-                usage = _usage(answer, statistic, group_by, resource_names(), "fewer clusters, a shorter period or a different group-by")
-                heading = _usage_heading(answer, f"Your {statistic} by {group_by}", period, first, last) + ":"
+                sid = resolve_statistic(catalog, realm, statistic)
+                usage = _usage(answer, statistic, group_by, resource_names(), "fewer clusters, a shorter period or a different group-by", sid)
+                heading = _usage_heading(answer, f"Your {_stated(catalog, realm, statistic, sid)} by {group_by}", period, first, last) + ":"
                 return _result(usage, *_usage_texts(usage, heading), response_format)
 
             return await _in_thread(ctx, work)

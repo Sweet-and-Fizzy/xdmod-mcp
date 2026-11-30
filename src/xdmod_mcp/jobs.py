@@ -14,10 +14,12 @@ from datetime import date, datetime, time, timedelta
 from typing import Literal
 
 from xdmod_mcp.cache import DiskCache
-from xdmod_mcp.catalog import freshness
-from xdmod_mcp.client import Client
+from xdmod_mcp.answers import Job, JobPerformance
+from xdmod_mcp.catalog import Catalog, freshness
+from xdmod_mcp.client import Client, XdmodError
 from xdmod_mcp.config import MAX_JOB_WINDOW_DAYS as MAX_WINDOW_DAYS, Site
 from xdmod_mcp.identity import Identity
+from xdmod_mcp.performance import has_performance, summaries
 from xdmod_mcp.resources import Resources, user_filters
 
 FIELDS = [
@@ -48,7 +50,7 @@ class NoIdentityError(Exception):
 @dataclass
 class JobAnswer:
     state: Literal["found", "not_loaded_yet", "not_found"]
-    job: dict | None
+    job: Job | None
     fresh_through: date | None
     note: str = ""
     # The days searched, when they were a default because the job's times were not all given.
@@ -116,10 +118,47 @@ def _seconds(value) -> int | None:
         return None
 
 
+def attach(jobs: list[Job], rows: list[dict], capped: bool = False) -> None:
+    """Set each job's performance from the summary row with its ID that ended at the same time.
+    Job IDs are reused, so a summary of the same ID from another run is not attached. When the read
+    was cut short, a job without a row is "unread": its summary may be in the rows that were left out."""
+    by_id: dict[tuple[str, str | None], list[tuple[int, dict]]] = {}
+    for row in rows:
+        key, end = normalize_job_id(str(row.get("Local Job Id", ""))), _seconds(row.get(_END))
+        if key is not None and end is not None:
+            by_id.setdefault(key, []).append((end, row))
+    for job in jobs:
+        key = normalize_job_id(job.job_id)
+        ended = job.ended.timestamp() if job.ended else None
+        close = [(abs(end - ended), row) for end, row in by_id.get(key, []) if ended is not None
+                 and abs(end - ended) <= SUBMIT_TOLERANCE_SECONDS] if key else []
+        if close:
+            job.performance = JobPerformance.from_row(min(close, key=lambda c: c[0])[1])
+            job.performance_state = "summarized"
+        else:
+            job.performance, job.performance_state = None, "unread" if capped else "none"
+
+
+def attach_performance(
+    jobs: list[Job], client: Client, username: str, resource_id: str, start: date, end: date, site: Site,
+    **callbacks,
+) -> str:
+    """Attach each job's summary; a read that fails or is cut short leaves the jobs unread, and the
+    returned note says so. The job answer itself does not depend on the summaries."""
+    try:
+        rows, capped = summaries(client, username, resource_id, start, end, site.max_raw_rows, **callbacks)
+    except XdmodError:
+        for job in jobs:
+            job.performance, job.performance_state = None, "unread"
+        return "XDMoD's performance summaries could not be read"
+    attach(jobs, rows, capped)
+    return f"the performance read stopped at {site.max_raw_rows} rows, so some jobs' summaries may be missing" if capped else ""
+
+
 def find_job(
     client: Client, resources: Resources, identity: Identity, cluster: str, job_id: str,
     submitted_at: datetime | date | None, started_at: datetime | date | None, wallclock_seconds: int | None,
-    today: date, site: Site, cache: DiskCache,
+    today: date, site: Site, cache: DiskCache, catalog: Catalog,
     on_rows: OnRows | None = None, should_stop: Callable[[], bool] | None = None,
 ) -> JobAnswer:
     username = identity.username()
@@ -168,7 +207,12 @@ def find_job(
         chosen = max(matches, key=lambda r: _seconds(r.get(_END)) or 0)
         if len(matches) > 1:
             notes.append(f"{len(matches)} jobs with that ID were found in the window; showing the one with the latest end time")
-        return JobAnswer("found", _selected(chosen), fresh, "; ".join(notes))
+        job = Job.from_row(_selected(chosen))
+        if has_performance(catalog):
+            if note := attach_performance([job], client, username, resource_id, start, end, site,
+                                          **_raw_callbacks(on_rows, should_stop, start, end)):
+                notes.append(note)
+        return JobAnswer("found", job, fresh, "; ".join(notes))
 
     if fresh is None:
         notes.append("the last day with loaded data is unknown, so the job may not be loaded yet")
@@ -184,9 +228,9 @@ def find_job(
 
 def recent_jobs(
     client: Client, resources: Resources, identity: Identity, cluster: str, days: int,
-    today: date, site: Site, cache: DiskCache,
+    today: date, site: Site, cache: DiskCache, catalog: Catalog,
     on_rows: OnRows | None = None, should_stop: Callable[[], bool] | None = None,
-) -> tuple[list[dict], date | None, str]:
+) -> tuple[list[Job], date | None, str]:
     username = identity.username()
     if not username:
         raise NoIdentityError(identity.reason())
@@ -206,5 +250,10 @@ def recent_jobs(
     # XDMoD selects jobs by the day they ended; a day's slack keeps a time-zone difference from dropping any.
     since = datetime.combine(today - timedelta(days=days + 1), time()).timestamp()
     rows = [r for r in rows if (_seconds(r.get(_END)) or since) >= since]
-    jobs = sorted((_selected(r) for r in rows), key=lambda r: _seconds(r.get(_END)) or 0, reverse=True)
+    rows = sorted((_selected(r) for r in rows), key=lambda r: _seconds(r.get(_END)) or 0, reverse=True)
+    jobs = [Job.from_row(r) for r in rows]
+    if jobs and has_performance(catalog):
+        if note := attach_performance(jobs, client, username, resource_id, start, today, site,
+                                      **_raw_callbacks(on_rows, should_stop, start, today)):
+            notes.append(note)
     return jobs, fresh, "; ".join(notes)
