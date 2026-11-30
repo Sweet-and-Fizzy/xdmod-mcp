@@ -33,7 +33,7 @@ from mcp.server.mcpserver.tools import Tool
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BeforeValidator, ConfigDict, Field, ValidationError
 
-from xdmod_mcp import __version__, answers
+from xdmod_mcp import __version__, answers, charts
 from xdmod_mcp.answers import Freshness, Job, RecentJobs, Usage, UsageRow
 from xdmod_mcp.cache import DiskCache
 from xdmod_mcp.catalog import Catalog, freshness, load_catalog
@@ -466,7 +466,7 @@ def _period_label(period: str, start: str) -> str:
     return start
 
 
-def _usage_texts(usage: Usage, heading: str, period: str = "total") -> tuple[str, str]:
+def _usage_texts(usage: Usage, heading: str, period: str) -> tuple[str, str]:
     def render(detailed: bool) -> str:
         # Said beside the data, where a model follows it more reliably than in the system prompt.
         # The values stay below, for follow-up questions.
@@ -500,7 +500,19 @@ def _usage_texts(usage: Usage, heading: str, period: str = "total") -> tuple[str
 
 def _usage_heading(answer: UsageAnswer, what: str, period: str, first: date, last: date) -> str:
     by = {"total": "", "week": ", by week (each week starts on the Monday given)"}.get(period, f", by {period}")
-    return f"{what}{by}, {answer.start or first} to {answer.end or last}"
+    end = answer.end or last
+    return f"{what}{by}, {answer.start or first} to {end}{_partial_last(period, end)}"
+
+
+def _partial_last(period: str, end: date) -> str:
+    """Said when the last week or month is cut short at today, so its row is not read as a whole one."""
+    unit = {"week": "Week", "month": "Month"}.get(period)
+    if unit is None:
+        return ""
+    start = charts.period_start(unit, end.isoformat())
+    if charts.period_end(unit, start) <= end.isoformat():
+        return ""
+    return f"; the {_period_label(period, start)} runs only through {end.isoformat()}"
 
 
 def _stated(catalog: Catalog, realm: str, statistic: str, sid: str) -> str:

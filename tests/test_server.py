@@ -635,3 +635,16 @@ def test_monthly_rows_name_the_month_and_daily_rows_stay_dates(demo):
     r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="resource",
                  start="2026-11-02", end="2026-11-08", period="day")
     assert "\n    2026-11-02: " in r.content[0].text
+
+
+def test_a_last_week_cut_at_today_says_how_far_it_runs(demo):
+    # The demo's today is Saturday 2026-11-28, so the week of 2026-11-23 holds six days.
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="resource",
+                 start="2026-11-16", end="2026-11-28", period="week")
+    assert "the week of 2026-11-23 runs only through 2026-11-28" in r.content[0].text
+
+
+def test_whole_weeks_get_no_partial_note(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="resource",
+                 start="2026-11-02", end="2026-11-22", period="week")
+    assert "runs only through" not in r.content[0].text
