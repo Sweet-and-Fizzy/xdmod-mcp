@@ -236,10 +236,11 @@ def test_my_usage_by_resource_marks_the_cluster_whose_resource_name_differs_when
     assert owens["data_through"] == "2026-11-05" and owens["data_through_source"] == "resource"
 
 
-def test_my_usage_by_resource_text_rows_are_named_like_the_chart(demo):
+def test_my_usage_by_resource_rows_carry_the_cluster_and_its_resource(demo):
     for period in ("total", "week"):
         answer = my_usage(*demo.args(clusters=["owens", "hpc"], group_by="resource"), period=period)
-        assert [r["resource"] for r in answer.rows if r.get("period") is None] == ["owens", "hpc"], period
+        assert [(r["cluster"], r["resource"]) for r in answer.rows if r.get("period") is None] == \
+            [("owens", "frearson"), ("hpc", "hpc")], period
         assert all("none" not in r for r in answer.rows), period
         assert {r["cluster"] for r in answer.rows} == {"owens", "hpc"}
 
@@ -248,7 +249,7 @@ def test_my_usage_by_resource_on_an_average_is_not_summed(demo):
     demo.use_supremm()
     answer = my_usage(*demo.args(realm="SUPREMM", statistic="cpu_idle", group_by="resource"))
     values = {r["resource"]: float(r["avg_percent_cpu_idle"]) for r in answer.rows if r.get("period") is None}
-    assert values == {"hpc": 31.5, "owens": 62.25}
+    assert values == {"hpc": 31.5, "frearson": 62.25}
     assert sorted(c["value"] for c in answer.chart["categories"]) == [31.5, 62.25]
     assert "not summed" in answer.note
 

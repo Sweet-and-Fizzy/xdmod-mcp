@@ -414,6 +414,14 @@ def _number(value: float | None) -> str:
     return f"{int(value):,}" if value.is_integer() else f"{value:,.2f}"
 
 
+def _row_label(cluster: str | None, group: str | None, group_by: str) -> str:
+    """"owens (frearson)": the cluster, then the resource it runs on, which is left out when it is the cluster's name.
+    Any other group follows the cluster after a slash."""
+    if group_by == "resource" and cluster and group:
+        return cluster if group == cluster else f"{cluster} ({group})"
+    return " / ".join(filter(None, [cluster, group])) or "all"
+
+
 def _usage(answer: UsageAnswer, statistic: str, group_by: str, names: Callable[[str], str],
            narrow: str, key: str | None = None) -> Usage:
     """`key` is the statistic ID the rows are keyed by, when `statistic` is a role name that stands for it."""
@@ -427,7 +435,7 @@ def _usage(answer: UsageAnswer, statistic: str, group_by: str, names: Callable[[
         except ValueError:
             value = None
         rows.append(UsageRow(cluster=cluster, group=group, period=row.get("period"), value=value,
-                             label=" / ".join(filter(None, [cluster, group])) or "all"))
+                             label=_row_label(cluster, group, group_by)))
     notes = [answer.note] if answer.note else []
     fresh = [Freshness(resource=names(rid), through=day) for rid, day in answer.fresh_through.items()]
     if answer.unit:
@@ -860,7 +868,7 @@ def build_server(
             ctx: Context,
             realm: Realm, statistic: Statistic, group_by: GroupBy, start: Start, end: End,
             clusters: Annotated[list[ClusterName] | None, BeforeValidator(_name_list), Field(
-                description="Optional: the clusters to report, each a name from describe_xdmod. Omit it to get every cluster. "
+                description="Optional: the clusters to report, each a name from describe_xdmod. Omit it, or pass null, to get every cluster. "
                             "A list of names, or a string holding one cluster name or a JSON list of names.",
                 examples=[[cluster_example]], json_schema_extra=_allow_name_string(names),
             )] = None,

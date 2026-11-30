@@ -458,8 +458,6 @@ def my_usage(
             # The text lists the clusters in the chart's order.
             order = {c: n for n, (c, _) in enumerate(kept)}
             rows.sort(key=lambda row: order.get(row["cluster"], len(order)))
-            if group_by == "resource":
-                rows = [{**row, "resource": row["cluster"]} for row in rows]
             return UsageAnswer(rows, fresh, None, "; ".join(notes), end, chart=chart("resource", own, others, categories=kept))
         series = {}
         for cluster, _ in kept:
@@ -474,6 +472,10 @@ def my_usage(
         period_rows = [row for name, value in kept
                        for row in _period_rows([(name, value)], series, group_by, statistic, unit, first, last, cluster=name,
                                                drawn=drawn)]
+        if group_by == "resource":
+            # The chart names a cluster; the rows also say which resource it is, for the text's label.
+            named = {c: str(row["resource"]) for c, rs in found.items() for row in rs[:1] if "resource" in row}
+            period_rows = [{**row, "resource": named.get(row["cluster"], row["cluster"])} for row in period_rows]
         if others:
             notes.append(_left_out(others))
         return UsageAnswer(period_rows, fresh, None, "; ".join(notes), last, unit=unit, start=first,

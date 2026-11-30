@@ -396,6 +396,26 @@ def test_my_usage_clusters_description_names_the_clusters_and_says_omit_for_all(
     string = next(b for b in prop["anyOf"] if b.get("type") == "string")
     assert "hpc" in string["description"] and "owens" in string["description"]
     assert "every cluster" in prop["description"] and "omit" in prop["description"].lower()
+    assert "null" in prop["description"]
+
+
+@pytest.mark.parametrize("period", ["total", "week"])
+def test_my_usage_by_resource_text_names_the_resource_each_freshness_line_is_about(demo, period):
+    demo.fresh = {"13": "2026-11-20", "1": "2026-11-05"}
+    text = call(demo.server(), "my_usage", **{**DEMO_CALL, "statistic": "job_count"}, period=period)
+    labels = [line.strip().split(":")[0] for line in text.splitlines() if line.startswith("  ") and not line.startswith("    ")]
+    assert labels == ["owens (frearson)", "hpc"], text
+    through = re.findall(r"Data through \S+ \((\w+)\)", text)
+    assert sorted(through) == ["frearson", "hpc"]
+    assert all(any(name in label for label in labels) for name in through)
+
+
+def test_my_usage_with_null_clusters_asks_every_cluster_with_the_users_filter(demo):
+    r = call_raw(demo.server(), "my_usage", **DEMO_CALL, clusters="null")
+    assert not r.is_error, r.content[0].text
+    sent = [q for q in demo.data_requests if q.url.params["statistic"] == "total_cpu_hours"]
+    assert {q.url.params["resource_filter"] for q in sent} == {"13", "1"}
+    assert all(q.url.params["username_filter"] == "jesse" for q in sent)
 
 
 def test_usage_tools_take_a_period(demo):
