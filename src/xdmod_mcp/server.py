@@ -415,9 +415,12 @@ def _usage(answer: UsageAnswer, statistic: str, group_by: str, names: Callable[[
                  chart_link=answer.chart_link, note="; ".join(notes), chart=answer.chart)
 
 
-CHART_SHOWN = ("The user sees this data as a chart with a table and CSV download below your answer. "
-               "Summarize what stands out, such as the busiest periods, how the groups compare and any gaps "
-               "in the data, rather than repeating the values.")
+# A plain statement: ood-agent's injection check flags tool output that tells the assistant what
+# to do, so the advice on summarizing is in the usage tools' descriptions.
+CHART_SHOWN = "The user sees this data as a chart with a table and CSV download below the answer."
+CHART_ADVICE = ("When the answer comes with a chart, the user sees it with a table and CSV download below "
+                "the answer, so summarize what stands out, such as the busiest periods, how the groups compare "
+                "and any gaps in the data, rather than repeating the values. ")
 
 
 def _usage_texts(usage: Usage, heading: str) -> tuple[str, str]:
@@ -534,6 +537,7 @@ SITE_USAGE = (
     "performance list as `statistic`; XDMoD shows them only for the jobs your XDMoD account may see, which for most "
     "people is their own jobs. Performance statistics aren't broken down by person; use my_usage for your own jobs. "
     "These tools don't give per-job detail over time. "
+    + CHART_ADVICE +
     "`realm` is the kind of data (for example Jobs), `statistic` is the measure to report (for example job_count "
     "or total_cpu_hours), and `group_by` is how to split the result (for example resource or queue; "
     "none means no split, when describe_xdmod lists it). XDMoD calls a cluster or partition a resource. "
@@ -594,6 +598,7 @@ MY_USAGE = (
     "never summed across clusters. "
     "Use it for how much you used over a period; use my_recent_jobs instead to see individual jobs, and "
     "find_my_job for one known job ID. "
+    + CHART_ADVICE +
     "`realm` is the kind of data (for example Jobs), `statistic` is the measure to report, and `group_by` is "
     "how to split the result; get all three IDs from describe_xdmod. "
     "`start` and `end` are dates in YYYY-MM-DD form. "

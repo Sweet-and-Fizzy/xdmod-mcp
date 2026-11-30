@@ -339,6 +339,16 @@ def test_a_charted_answer_tells_the_model_the_user_sees_the_chart(demo):
     assert "2026-11-02" in r.content[0].text, "every value is still in the text"
 
 
+def test_the_chart_line_states_a_fact_and_gives_no_instruction():
+    # ood-agent's injection check flags tool output that tells the assistant what to do,
+    # so the advice on summarizing lives in the tool descriptions instead.
+    assert CHART_SHOWN == "The user sees this data as a chart with a table and CSV download below the answer."
+    from xdmod_mcp.server import MY_USAGE, SITE_USAGE
+    for description in (SITE_USAGE, MY_USAGE):
+        assert "When the answer comes with a chart" in description
+        assert "summarize what stands out" in description
+
+
 def test_an_answer_without_a_chart_has_no_chart_line(demo):
     r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="none",
                  start="2026-11-02", end="2026-11-22")
