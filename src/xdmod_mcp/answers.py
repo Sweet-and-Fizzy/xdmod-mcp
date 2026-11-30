@@ -6,12 +6,13 @@ written from the same instance, so the two never disagree.
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timezone
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-# XDMoD reports "Memory Used" in kilobytes and "Requested memory" in bytes; both are given here in bytes.
+# XDMoD reports "Memory Used" in kilobytes and "Requested memory" in bytes or as a string such as 256M; both are given here in bytes.
 _KB = 1024
 
 
@@ -29,10 +30,36 @@ def _number(value) -> float | None:
         return None
 
 
+def _non_negative(value) -> float | None:
+    n = _number(value)
+    return None if n is None or n < 0 else n
+
+
 def _int(value) -> int | None:
     """A count, size or duration; XDMoD writes -1 where the scheduler did not report one."""
     n = _number(value)
     return None if n is None or n < 0 else int(n)
+
+
+_MEMORY_UNITS = {"": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4}
+
+
+def _bytes(value) -> int | None:
+    """A memory request: plain bytes, or the scheduler's own string such as 256M or 1G (binary units)."""
+    if isinstance(value, str):
+        m = re.fullmatch(r"\s*([\d.]+)\s*([KMGT]?)(?:i?B)?\s*", value.strip(), re.IGNORECASE)
+        if m:
+            try:
+                return int(float(m.group(1)) * _MEMORY_UNITS[m.group(2).upper()])
+            except ValueError:
+                return None
+    return _int(value)
+
+
+def _fraction_of_percent(value) -> float | None:
+    """XDMoD gives CPU and GPU use as percentages from 0 to 100; the answer holds fractions."""
+    n = _number(value)
+    return None if n is None or n < 0 else n / 100
 
 
 def _moment(value) -> datetime | None:
@@ -42,6 +69,36 @@ def _moment(value) -> datetime | None:
 
 def _text(value) -> str | None:
     return None if value is None or value == "" else str(value)
+
+
+class JobPerformance(BaseModel):
+    """What XDMoD measured over one job's run. A value XDMoD left empty is null, never 0."""
+
+    application: str | None = Field(description="The application XDMoD recognized, or null when it did not.")
+    cpu_user: float | None = Field(description="Share of CPU time spent busy, a fraction from 0 to 1.")
+    cpu_system: float | None = Field(description="Share of CPU time spent in the system, a fraction from 0 to 1.")
+    cpu_idle: float | None = Field(description="Share of CPU time spent idle, a fraction from 0 to 1.")
+    cpu_user_cov: float | None = Field(description="Coefficient of variation of CPU use over the run.")
+    peak_memory_of_node: float | None = Field(
+        description="Peak memory used as a fraction of the node's memory. XDMoD measures it against the node, "
+                    "not against what the job requested.")
+    memory_used_per_core: int | None = Field(description="Memory used per core in bytes.")
+    gpu_utilization: float | None = Field(description="Share of GPU time in use, a fraction from 0 to 1.")
+
+    @classmethod
+    def from_row(cls, row: dict) -> JobPerformance:
+        """A summary from one row of XDMoD's SUPREMM raw data, where every value is a string or null."""
+        app = _text(row.get("Application"))
+        return cls(
+            application=None if app in (None, "NA") else app,
+            cpu_user=_fraction_of_percent(row.get("CPU User")),
+            cpu_system=_fraction_of_percent(row.get("CPU System")),
+            cpu_idle=_fraction_of_percent(row.get("CPU Idle")),
+            cpu_user_cov=_non_negative(row.get("CPU User cov")),
+            peak_memory_of_node=_non_negative(row.get("Peak Memory Usage Ratio")),
+            memory_used_per_core=_int(row.get("Memory Used")),
+            gpu_utilization=_fraction_of_percent(row.get("Average GPU utilization")),
+        )
 
 
 class Job(BaseModel):
@@ -60,6 +117,12 @@ class Job(BaseModel):
     memory_used: int | None = Field(description="Memory used in bytes, as the scheduler reports it.")
     requested_memory: int | None = Field(description="Memory requested in bytes.")
     wait_seconds: int | None = Field(description="Time in the queue in seconds.")
+    performance: JobPerformance | None = Field(
+        default=None, description="What XDMoD measured over the run, when it has a summary for this job.")
+    performance_state: Literal["summarized", "none", "not_available"] = Field(
+        default="not_available",
+        description="summarized when performance is given; none when this site has job performance data but "
+                    "no summary for this job; not_available when the site has no job performance data.")
 
     @classmethod
     def from_row(cls, row: dict) -> Job:
@@ -79,7 +142,7 @@ class Job(BaseModel):
             wall_seconds=_int(row.get("Wall Time")),
             requested_wall_seconds=_int(row.get("Requested Wall Time")),
             memory_used=None if used_kb is None else used_kb * _KB,
-            requested_memory=_int(row.get("Requested memory")),
+            requested_memory=_bytes(row.get("Requested memory")),
             wait_seconds=_int(row.get("Wait Time")),
         )
 

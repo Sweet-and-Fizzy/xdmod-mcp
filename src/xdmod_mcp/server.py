@@ -294,6 +294,46 @@ def _size(nbytes: int | None) -> str:
     return f"{nbytes:.0f} {unit}" if unit == "B" else f"{nbytes:.1f} {unit}"
 
 
+def _percent(fraction: float | None) -> str:
+    return "not recorded" if fraction is None else f"{fraction * 100:.0f}%"
+
+
+def _requested(nbytes: int | None) -> str:
+    return _size(nbytes).replace(".0 ", " ")
+
+
+def _performance(job: Job) -> str | None:
+    """The job's measures as XDMoD gives them, or None at a site with no job performance data.
+    Peak memory is a share of the node's memory, and XDMoD gives no verdict on any measure."""
+    if job.performance_state == "not_available":
+        return None
+    p = job.performance
+    if p is None:
+        return "no performance summary (summaries can arrive later than accounting, and not every job gets one)"
+    if job.requested_memory is not None:
+        basis = f"XDMoD measures against the node; this job asked for {_requested(job.requested_memory)}"
+    else:
+        basis = "XDMoD measures against the node, not the job's request"
+    peak = "not recorded" if p.peak_memory_of_node is None else f"{_percent(p.peak_memory_of_node)} of the node's memory"
+    parts = [f"CPU busy {_percent(p.cpu_user)}, idle {_percent(p.cpu_idle)}", f"peak memory {peak} ({basis})"]
+    if p.gpu_utilization is not None:
+        parts.append(f"GPU use {_percent(p.gpu_utilization)}")
+    if p.application:
+        parts.append(f"application {p.application}")
+    return "; ".join(parts)
+
+
+def _job_summary_performance(job: Job) -> str | None:
+    if job.performance_state == "not_available":
+        return None
+    p = job.performance
+    if p is None:
+        return "no performance summary"
+    peak = "not recorded" if p.peak_memory_of_node is None else f"{_percent(p.peak_memory_of_node)} of the node's"
+    return (f"CPU {_percent(p.cpu_user)} busy, peak memory {peak}"
+            + ("" if p.gpu_utilization is None else f", GPU {_percent(p.gpu_utilization)}"))
+
+
 def _job_summary(job: Job) -> str:
     parts = [job.exit_state or "state unknown", f"ended {_when(job.ended)}"]
     if job.wall_seconds is not None:
@@ -305,11 +345,13 @@ def _job_summary(job: Job) -> str:
         parts.append(f"{job.cores} cores" + (f" of {job.requested_cores} requested" if job.requested_cores is not None else ""))
     if job.queue:
         parts.append(f"queue {job.queue}")
+    if (perf := _job_summary_performance(job)) is not None:
+        parts.append(perf)
     return f"{job.job_id}: " + ", ".join(parts)
 
 
 def _job_detail(job: Job) -> list[str]:
-    return [
+    lines = [
         f"Job {job.job_id}",
         f"  resource: {job.resource}; queue: {job.queue}",
         f"  exit state: {job.exit_state}; exit code: {job.exit_code}",
@@ -319,6 +361,9 @@ def _job_detail(job: Job) -> list[str]:
         f"  cores: {job.cores} used of {job.requested_cores} requested",
         f"  memory: {_size(job.memory_used)} used of {_size(job.requested_memory)} requested",
     ]
+    if (perf := _performance(job)) is not None:
+        lines.append(f"  performance: {perf}")
+    return lines
 
 
 def _number(value: float | None) -> str:
@@ -490,7 +535,12 @@ FIND_MY_JOB = (
     "that does not exist. "
     "A job that finished in the last day may not be loaded into XDMoD yet, and the answer says so when that "
     "is the likely reason. "
-    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
+    "Where the site's XDMoD has job performance data, the job comes with its performance summary: how busy and idle "
+    "its CPUs were, its peak memory as a share of the node's memory (XDMoD measures it against the node, not the "
+    "job's request) and GPU use, or it says the job has no summary. "
+    "A value XDMoD did not record is reported as not recorded, never as 0. "
+    "These tools don't return performance over time, such as memory use through the run; that is a limit of this "
+    "tool, not of XDMoD. "
     "response_format detailed adds every field of the job and the full result as JSON."
 )
 
@@ -501,7 +551,11 @@ MY_RECENT_JOBS = (
     "`cluster` must be one that describe_xdmod lists (XDMoD calls these resources). "
     "`days` is how far back to look, up to 60, and defaults to 14. "
     "It never returns other users' jobs. "
-    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
+    "Where the site's XDMoD has job performance data, each job comes with its performance summary, or says it has "
+    "none: CPU busy share, peak memory as a share of the node's memory (XDMoD measures it against the node, not "
+    "the job's request) and GPU use. "
+    "These tools don't return performance over time, such as memory use through the run; that is a limit of this "
+    "tool, not of XDMoD. "
     "XDMoD loads data periodically, often nightly, so a job from the last day may be missing. "
     "At most 50 jobs are listed, and the answer says when there were more. "
     "response_format detailed adds every field of each job and the full result as JSON."
@@ -680,12 +734,13 @@ def build_server(
             response_format: Format = "concise",
         ) -> Annotated[CallToolResult, answers.JobAnswer]:
             def work(search: Search) -> CallToolResult:
+                catalog = load_catalog(client, cache)
                 found = find_job(
                     client, resources, identity, cluster, job_id, _moment(submitted_at, "submitted_at"),
                     _moment(started_at, "started_at"), wallclock_seconds, today(), site, cache,
-                    on_rows=search.on_rows, should_stop=search.should_stop,
+                    catalog, on_rows=search.on_rows, should_stop=search.should_stop,
                 )
-                job = Job.from_row(found.job) if found.job else None
+                job = found.job
                 model = answers.JobAnswer(state=found.state, job=job, freshness=job_freshness(cluster, found.fresh_through),
                                           note=found.note)
                 headline = {
@@ -715,9 +770,9 @@ def build_server(
             response_format: Format = "concise",
         ) -> Annotated[CallToolResult, RecentJobs]:
             def work(search: Search) -> CallToolResult:
-                rows, fresh, note = recent_jobs(client, resources, identity, cluster, days, today(), site, cache,
-                                                on_rows=search.on_rows, should_stop=search.should_stop)
-                jobs = [Job.from_row(r) for r in rows]
+                catalog = load_catalog(client, cache)
+                jobs, fresh, note = recent_jobs(client, resources, identity, cluster, days, today(), site, cache,
+                                                catalog, on_rows=search.on_rows, should_stop=search.should_stop)
                 notes = [note] if note else []
                 truncated = len(jobs) > MAX_JOBS
                 if truncated:

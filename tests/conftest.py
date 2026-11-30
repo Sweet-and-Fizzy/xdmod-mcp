@@ -1,6 +1,6 @@
 import time
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -56,12 +56,13 @@ class JobsEnv:
         o.update(overrides)
         self.fresh = o.pop("fresh", self.fresh)
         return (self.client, self.resources, o["identity"], o["cluster"], o["job_id"], o["submitted_at"],
-                o["started_at"], o["wallclock_seconds"], o["today"], self.site, self.cache)
+                o["started_at"], o["wallclock_seconds"], o["today"], self.site, self.cache, _catalog_from("get_dw_descripter.json"))
 
     def recent_args(self, **overrides) -> tuple:
         o = {"identity": FixedIdentity("jsmith"), "cluster": "owens", "days": 14, "today": date(2017, 1, 9)}
         o.update(overrides)
-        return (self.client, self.resources, o["identity"], o["cluster"], o["days"], o["today"], self.site, self.cache)
+        return (self.client, self.resources, o["identity"], o["cluster"], o["days"], o["today"], self.site, self.cache,
+                _catalog_from("get_dw_descripter.json"))
 
 
 @pytest.fixture
@@ -316,13 +317,15 @@ class DemoEnv:
         self.descriptor = "get_dw_descripter.json"
         self.catalog = load_catalog(self.client, self.cache)
         self.resources = Resources(self.site, self.client)
+        self.raw_texts = {"Jobs": fixture_text("raw_jobs_jesse_hpc.txt"), "SUPREMM": fixture_text("raw_supremm_user.txt")}
 
     def use_supremm(self, gpu: bool = True) -> None:
         """Serve the descriptor of an XDMoD with the SUPREMM realm; without `gpu`, minus every GPU-use statistic."""
         from xdmod_mcp.performance import ROLES
 
         self.descriptor = "get_dw_descripter_supremm.json"
-        self.catalog = load_catalog(self.client, DiskCache(self.tmp_path, "supremm"))
+        self.cache = DiskCache(self.tmp_path, "supremm")  # the server must not read the plain descriptor cached earlier
+        self.catalog = load_catalog(self.client, self.cache)
         if not gpu:
             for sid in ROLES["gpu_use"]:
                 self.catalog.realms["SUPREMM"].statistics.pop(sid, None)
@@ -333,6 +336,8 @@ class DemoEnv:
     def serve(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
         p = request.url.params
+        if request.url.path.endswith("raw-data"):
+            return httpx.Response(200, text=self.raw_texts[p["realm"]])
         if p.get("operation") == "get_dw_descripter":
             return httpx.Response(200, text=fixture(self.descriptor))
         if p.get("operation") == "get_dimension":
@@ -449,6 +454,21 @@ class DemoEnv:
         return (self.client, self.catalog, self.resources, FixedIdentity("jesse"), list(clusters), o["realm"],
                 o["statistic"], o["group_by"], o["start"], o["end"], self.today, self.cache)
 
+    def raw_requests(self, realm: str) -> list[httpx.Request]:
+        return [r for r in self.seen if r.url.path.endswith("raw-data") and r.url.params["realm"] == realm]
+
+    def job_args(self, job_id: str = "4300019", **overrides) -> tuple:
+        """find_job's arguments for jesse's jobs on hpc; 4300019 started 2026-11-28 16:08:28 UTC and ran 20 seconds."""
+        o = {"started_at": datetime(2026, 11, 28, 16, 8, 28, tzinfo=timezone.utc), "wallclock_seconds": 20,
+             "today": date(2026, 11, 30)}
+        o.update(overrides)
+        return (self.client, self.resources, FixedIdentity("jesse"), "hpc", job_id, None, o["started_at"],
+                o["wallclock_seconds"], o["today"], self.site, self.cache, self.catalog)
+
+    def recent_args(self, days: int = 7) -> tuple:
+        return (self.client, self.resources, FixedIdentity("jesse"), "hpc", days, date(2026, 11, 30), self.site,
+                self.cache, self.catalog)
+
     def server(self, identity=None):
         from xdmod_mcp.server import build_server
 
@@ -458,6 +478,20 @@ class DemoEnv:
 @pytest.fixture
 def demo(tmp_path) -> DemoEnv:
     return DemoEnv(tmp_path)
+
+
+@pytest.fixture
+def demo_supremm(demo) -> DemoEnv:
+    demo.use_supremm()
+    return demo
+
+
+@pytest.fixture
+def demo_supremm_reused_id(demo_supremm) -> DemoEnv:
+    """4300019's summary, with an end time a day later: the same ID on another run."""
+    text = demo_supremm.raw_texts["SUPREMM"]
+    demo_supremm.raw_texts["SUPREMM"] = text.replace("1795882128", str(1795882128 + 86400))
+    return demo_supremm
 
 
 def _catalog_from(name: str):

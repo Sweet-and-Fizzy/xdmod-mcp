@@ -346,14 +346,18 @@ def test_an_answer_without_a_chart_has_no_chart_line(demo):
     assert CHART_SHOWN not in r.content[0].text
 
 
-def test_tool_descriptions_say_the_tools_lack_performance_data_not_xdmod():
+def test_job_tool_descriptions_give_performance_and_name_the_limit_as_the_tools():
     from xdmod_mcp import server as s
     for text in (s.DESCRIBE_XDMOD, s.SITE_USAGE, s.FIND_MY_JOB, s.MY_RECENT_JOBS, s.MY_USAGE):
         assert "This version" not in text and "this version" not in text, text
         if text in (s.SITE_USAGE, s.MY_USAGE):
             assert "SUPREMM realm, give a role from describe_xdmod's performance list" in text, text
-        else:
+        elif text == s.DESCRIBE_XDMOD:
             assert "These tools don't give job performance data" in text, text
+        else:
+            assert "These tools don't give job performance data" not in text, text
+            assert "performance summary" in text and "share of the node's memory" in text, text
+            assert "a limit of this tool, not of XDMoD" in text, text
 
 
 def test_describe_reports_job_performance_when_the_site_has_it(server_env):
@@ -373,3 +377,31 @@ def test_describe_says_when_the_site_has_no_job_performance(server_env):
     performance = call_raw(server, "describe_xdmod").structured_content["performance"]
     assert performance["available"] is False
     assert "Job performance data: not available at this site" in call(server, "describe_xdmod")
+
+
+def _job_text(env, job_id, **kw):
+    return call(env.server(), "find_my_job", cluster="hpc", job_id=job_id, response_format="detailed",
+                started_at=kw.get("started_at", "2026-11-28T16:08:28+00:00"), wallclock_seconds=20)
+
+
+def test_find_my_job_gives_the_jobs_performance_and_names_what_it_asked_for(demo_supremm):
+    text = _job_text(demo_supremm, "4300019")
+    assert ("performance: CPU busy 93%, idle 3%; peak memory 19% of the node's memory "
+            "(XDMoD measures against the node; this job asked for 256 MiB)") in text
+    for word in ("efficient", "inefficient", "waste"):
+        assert word not in text
+
+
+def test_a_job_with_no_summary_says_so(demo_supremm):
+    text = _job_text(demo_supremm, "4300059", started_at="2026-11-28T19:53:44+00:00")
+    assert "performance: no performance summary (summaries can arrive later than accounting, and not every job gets one)" in text
+
+
+def test_a_site_without_job_performance_adds_no_performance_line(demo):
+    assert "performance" not in _job_text(demo, "4300019")
+
+
+def test_recent_jobs_concise_line_gives_gpu_use(demo_supremm):
+    text = call(demo_supremm.server(), "my_recent_jobs", cluster="hpc", days=7)
+    line = next(l for l in text.splitlines() if l.startswith("4300072"))
+    assert "GPU 0%" in line
