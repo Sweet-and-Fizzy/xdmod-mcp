@@ -41,7 +41,7 @@ from xdmod_mcp.client import Client, XdmodError
 from xdmod_mcp.config import ConfigError, Site
 from xdmod_mcp.identity import Identity
 from xdmod_mcp.jobs import MAX_RECENT_DAYS, NoIdentityError, find_job, recent_jobs
-from xdmod_mcp.performance import has_performance, role_statistics
+from xdmod_mcp.performance import has_performance, resolve_statistic, role_statistics
 from xdmod_mcp.names import Ambiguous, NoMatch
 from xdmod_mcp.resources import Resources, UnknownCluster
 from xdmod_mcp.chart_input import MAX_SERIES
@@ -373,12 +373,13 @@ def _number(value: float | None) -> str:
 
 
 def _usage(answer: UsageAnswer, statistic: str, group_by: str, names: Callable[[str], str],
-           narrow: str) -> Usage:
+           narrow: str, key: str | None = None) -> Usage:
+    """`key` is the statistic ID the rows are keyed by, when `statistic` is a role name that stands for it."""
     rows = []
     for row in answer.rows:
         cluster = row.get("cluster")
         group = None if group_by == "none" else (None if row.get(group_by) is None else str(row.get(group_by)))
-        raw = row.get(statistic)
+        raw = row.get(key or statistic)
         try:
             value = None if raw in (None, "") else float(str(raw).replace(",", ""))
         except ValueError:
@@ -701,7 +702,8 @@ def build_server(
                                 period=period)
             if catalog.note:
                 answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
-            usage = _usage(answer, statistic, group_by, resource_names(), "a filter, a shorter period or a different group-by")
+            usage = _usage(answer, statistic, group_by, resource_names(), "a filter, a shorter period or a different group-by",
+                           resolve_statistic(catalog, realm, statistic))
             heading = _usage_heading(answer, f"{statistic} by {group_by}", period, first, last) + ", across the site:"
             return _result(usage, *_usage_texts(usage, heading), response_format)
 
@@ -816,7 +818,8 @@ def build_server(
                 )
                 if catalog.note:
                     answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
-                usage = _usage(answer, statistic, group_by, resource_names(), "fewer clusters, a shorter period or a different group-by")
+                usage = _usage(answer, statistic, group_by, resource_names(), "fewer clusters, a shorter period or a different group-by",
+                               resolve_statistic(catalog, realm, statistic))
                 heading = _usage_heading(answer, f"Your {statistic} by {group_by}", period, first, last) + ":"
                 return _result(usage, *_usage_texts(usage, heading), response_format)
 

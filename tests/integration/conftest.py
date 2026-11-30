@@ -82,6 +82,27 @@ class Live:
             pytest.fail("the usr account has no jobs on robertson in the CI data")
         return token, username, rows
 
+    def demo_server(self, username: str = "jesse"):
+        """A server for the demo data (made-up jobs of jesse on hpc), dated November 2026. Its client
+        holds a `cd` token minted for this call, so the chosen username can be queried, and revoked
+        when the caller is done with `close_demo`."""
+        session = self.probe.login("cd")
+        self._demo_session = session
+        session.delete(f"{self.url}/rest/users/current/api/token", timeout=self.probe.TIMEOUT)
+        r = session.post(f"{self.url}/rest/users/current/api/token", timeout=self.probe.TIMEOUT)
+        r.raise_for_status()
+        site = Site(url=self.url, name="Demo XDMoD", trusted_unix_user=True,
+                    clusters={"hpc": "hpc"}, cache_dir=self.tmp_path / "demo-cache")
+        client = Client(self.url, r.json()["data"]["token"], verify=False)
+        cache = DiskCache(site.cache_dir, "live-demo")
+        return build_server(site, client, FixedIdentity(username), cache, lambda: date(2026, 11, 30))
+
+    def close_demo(self) -> None:
+        session = getattr(self, "_demo_session", None)
+        if session is not None:
+            session.delete(f"{self.url}/rest/users/current/api/token", timeout=self.probe.TIMEOUT)
+            self._demo_session = None
+
     def check_token(self, token: str, expect_user: str | None = None) -> int:
         config = self.tmp_path / "site.toml"
         config.write_text(
@@ -124,5 +145,9 @@ class Live:
 
 
 @pytest.fixture
-def live(tmp_path) -> Live:
-    return Live(tmp_path)
+def live(tmp_path):
+    live = Live(tmp_path)
+    try:
+        yield live
+    finally:
+        live.close_demo()

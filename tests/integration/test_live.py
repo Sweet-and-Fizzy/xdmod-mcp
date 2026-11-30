@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from helpers import call
+from helpers import call, call_raw
 from xdmod_mcp.identity import FixedIdentity, NoIdentity
 
 pytestmark = pytest.mark.live
@@ -96,3 +96,26 @@ def test_my_usage_with_a_usr_token_is_narrower_than_the_site(live):
     site = call(server, "site_usage", realm="Jobs", statistic="job_count", group_by="none",
                 start=CI_START, end=CI_END, filters={"resource": "robertson"})
     assert 0 < _job_count(mine) < _job_count(site), (mine, site)
+
+
+# -- job performance, on the demo data: made-up jobs of jesse on hpc ----------------
+
+def test_describe_says_job_performance_is_available_on_real_xdmod(live):
+    text = call(live.demo_server(), "describe_xdmod")
+    assert "Job performance data: available" in text, text
+
+
+def test_find_my_job_gives_the_performance_summary_on_real_xdmod(live):
+    result = call_raw(live.demo_server(), "find_my_job", cluster="hpc", job_id="4300019")
+    assert not result.is_error, result.content[0].text
+    job = result.structured_content["job"]
+    assert job["performance_state"] == "summarized"
+    assert 0.15 <= job["performance"]["peak_memory_of_node"] <= 0.25, job["performance"]
+    assert "of the node's memory" in result.content[0].text
+
+
+def test_my_usage_cpu_idle_on_real_xdmod(live):
+    text = call(live.demo_server(), "my_usage", realm="SUPREMM", statistic="cpu_idle", group_by="none",
+                start="2026-11-01", end="2026-11-30", clusters=["hpc"])
+    rows = re.findall(r"^  hpc: cpu_idle: ([\d.,]+)", text, re.M)
+    assert len(rows) == 1 and float(rows[0].replace(",", "")) > 0, text

@@ -418,3 +418,14 @@ def test_the_concise_recent_jobs_line_names_the_memory(demo_supremm):
     text = call(demo_supremm.server(), "my_recent_jobs", cluster="hpc", days=7)
     line = next(l for l in text.splitlines() if l.startswith("4300019"))
     assert "peak memory 19% of the node's memory" in line
+
+
+def test_usage_rows_asked_for_by_role_are_read_by_the_statistic_id_they_stand_for():
+    from datetime import date
+    from xdmod_mcp.server import _usage
+    from xdmod_mcp.usage import UsageAnswer
+
+    answer = UsageAnswer([{"cluster": "hpc", "none": "SUPREMM", "avg_percent_cpu_idle": "18.8"}],
+                         {}, None, end=date(2026, 11, 30))
+    usage = _usage(answer, "cpu_idle", "none", str, "x", key="avg_percent_cpu_idle")
+    assert usage.statistic == "cpu_idle" and usage.rows[0].value == 18.8
