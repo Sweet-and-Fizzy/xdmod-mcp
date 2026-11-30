@@ -31,7 +31,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.tools import Tool
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
-from pydantic import ConfigDict, Field, ValidationError
+from pydantic import BeforeValidator, ConfigDict, Field, ValidationError
 
 from xdmod_mcp import __version__, answers
 from xdmod_mcp.answers import Freshness, Job, RecentJobs, Usage, UsageRow
@@ -165,6 +165,32 @@ def _enum(schema: Any) -> list | None:
 def _shown(value: Any) -> str:
     text = json.dumps(value) if not isinstance(value, str) else repr(value)
     return text if len(text) <= 60 else text[:57] + "..."
+
+
+def _name_list(value: Any) -> Any:
+    """A string stands for a list: a JSON list ('["hpc"]') is that list, a comma-separated string is its names,
+    any other string is one name.
+    Anything else goes on to validation unchanged."""
+    if not isinstance(value, str):
+        return value
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return [name.strip() for name in value.split(",") if name.strip()] or [value]
+    if isinstance(parsed, str):
+        return [parsed]
+    return parsed if isinstance(parsed, list) else [value]
+
+
+def _allow_name_string(names: list[str]) -> Callable[[dict], None]:
+    """Publish a plain string beside the array of names. The validator turns the string into a list and
+    each name is then checked against the enum, so the schema stays loose only where the client cannot parse."""
+    listed = ", ".join(names)
+
+    def add(schema: dict) -> None:
+        schema["anyOf"].insert(1, {"type": "string", "description":
+                                   f"one of: {listed}; or several separated by commas, or a JSON list of them"})
+    return add
 
 
 class StrictTool(Tool):
@@ -388,6 +414,14 @@ def _number(value: float | None) -> str:
     return f"{int(value):,}" if value.is_integer() else f"{value:,.2f}"
 
 
+def _row_label(cluster: str | None, group: str | None, group_by: str) -> str:
+    """"owens (frearson)": the cluster, then the resource it runs on, which is left out when it is the cluster's name.
+    Any other group follows the cluster after a slash."""
+    if group_by == "resource" and cluster and group:
+        return cluster if group == cluster else f"{cluster} ({group})"
+    return " / ".join(filter(None, [cluster, group])) or "all"
+
+
 def _usage(answer: UsageAnswer, statistic: str, group_by: str, names: Callable[[str], str],
            narrow: str, key: str | None = None) -> Usage:
     """`key` is the statistic ID the rows are keyed by, when `statistic` is a role name that stands for it."""
@@ -401,7 +435,7 @@ def _usage(answer: UsageAnswer, statistic: str, group_by: str, names: Callable[[
         except ValueError:
             value = None
         rows.append(UsageRow(cluster=cluster, group=group, period=row.get("period"), value=value,
-                             label=" / ".join(filter(None, [cluster, group])) or "all"))
+                             label=_row_label(cluster, group, group_by)))
     notes = [answer.note] if answer.note else []
     fresh = [Freshness(resource=names(rid), through=day) for rid, day in answer.fresh_through.items()]
     if answer.unit:
@@ -833,9 +867,10 @@ def build_server(
         async def my_usage_answer(
             ctx: Context,
             realm: Realm, statistic: Statistic, group_by: GroupBy, start: Start, end: End,
-            clusters: Annotated[list[ClusterName] | None, Field(
-                description="Optional: the clusters to report, each a name from describe_xdmod; defaults to all.",
-                examples=[[cluster_example]],
+            clusters: Annotated[list[ClusterName] | None, BeforeValidator(_name_list), Field(
+                description="Optional: the clusters to report, each a name from describe_xdmod. Omit it, or pass null, to get every cluster. "
+                            "A list of names, or a string holding one cluster name or a JSON list of names.",
+                examples=[[cluster_example]], json_schema_extra=_allow_name_string(names),
             )] = None,
             period: Period = "total",
             response_format: Format = "concise",

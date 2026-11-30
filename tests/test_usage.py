@@ -217,6 +217,47 @@ def test_my_usage_across_two_clusters_with_a_group_by_has_no_chart(demo):
     assert {row["cluster"] for row in answer.rows} == {"hpc", "owens"}
 
 
+def test_my_usage_across_two_clusters_by_resource_charts_one_series_per_cluster(demo):
+    answer = my_usage(*demo.args(group_by="resource"), period="week")
+    chart = answer.chart
+    assert chart is not None and chart["dimension"]["name"] == "resource"
+    assert [s["name"] for s in chart["series"]] == ["owens", "hpc"]  # 38 jobs on frearson, 34 on hpc
+    bars = my_usage(*demo.args(group_by="resource")).chart
+    assert bars["categories"] == [{"name": "owens", "value": 38}, {"name": "hpc", "value": 34}]
+
+
+@pytest.mark.parametrize("period", ["total", "day", "week"])
+def test_my_usage_by_resource_marks_the_cluster_whose_resource_name_differs_when_it_is_behind(demo, period):
+    demo.fresh = {"13": "2026-11-20", "1": "2026-11-05"}
+    demo.stop = {"frearson": "2026-11-05"}  # owens' series ends where its ingest stopped
+    chart = my_usage(*demo.args(clusters=["owens", "hpc"], group_by="resource"), period=period).chart
+    groups = chart["categories"] if period == "total" else chart["series"]
+    owens = next(g for g in groups if g["name"] == "owens")
+    assert owens["data_through"] == "2026-11-05" and owens["data_through_source"] == "resource"
+
+
+def test_my_usage_by_resource_rows_carry_the_cluster_and_its_resource(demo):
+    for period in ("total", "week"):
+        answer = my_usage(*demo.args(clusters=["owens", "hpc"], group_by="resource"), period=period)
+        assert [(r["cluster"], r["resource"]) for r in answer.rows if r.get("period") is None] == \
+            [("owens", "frearson"), ("hpc", "hpc")], period
+        assert all("none" not in r for r in answer.rows), period
+        assert {r["cluster"] for r in answer.rows} == {"owens", "hpc"}
+
+
+def test_my_usage_by_resource_on_an_average_is_not_summed(demo):
+    demo.use_supremm()
+    answer = my_usage(*demo.args(realm="SUPREMM", statistic="cpu_idle", group_by="resource"))
+    values = {r["resource"]: float(r["avg_percent_cpu_idle"]) for r in answer.rows if r.get("period") is None}
+    assert values == {"hpc": 31.5, "frearson": 62.25}
+    assert sorted(c["value"] for c in answer.chart["categories"]) == [31.5, 62.25]
+    assert "not summed" in answer.note
+
+
+def test_my_usage_across_two_clusters_by_queue_over_weeks_has_no_chart(demo):
+    assert my_usage(*demo.args(group_by="queue"), period="week").chart is None
+
+
 def test_my_usage_with_a_group_by_on_one_cluster_charts_the_group_by(demo):
     answer = my_usage(*demo.args(clusters=["hpc"], group_by="queue"), period="day")
     assert [s["name"] for s in answer.chart["series"]] == ["cpu", "gpu", "debug"]

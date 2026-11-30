@@ -302,6 +302,122 @@ def test_my_usage_chart_link_is_null(demo):
     assert [s["name"] for s in r.structured_content["chart"]["series"]] == ["owens", "hpc"]
 
 
+def _my_usage_clusters(demo, clusters):
+    return call_raw(demo.server(), "my_usage", realm="Jobs", statistic="job_count", group_by="none",
+                    start="2026-11-02", end="2026-11-22", period="day", clusters=clusters)
+
+
+@pytest.mark.parametrize("clusters", ["hpc", '["hpc"]', ["hpc"]])
+def test_my_usage_clusters_takes_a_list_a_name_or_a_json_list(demo, clusters):
+    r = _my_usage_clusters(demo, clusters)
+    assert not r.is_error, r.content[0].text
+    assert [s["name"] for s in r.structured_content["chart"]["series"]] == ["hpc"]
+
+
+def test_my_usage_clusters_as_a_json_list_of_two_names(demo):
+    r = _my_usage_clusters(demo, '["hpc", "owens"]')
+    assert not r.is_error, r.content[0].text
+    assert {s["name"] for s in r.structured_content["chart"]["series"]} == {"hpc", "owens"}
+
+
+@pytest.mark.parametrize("clusters", ["nowhere", '["nowhere"]', '["hpc", "nowhere"]', "[1]", "[", '{"a": 1}', 5, [1]])
+def test_my_usage_clusters_still_rejects_what_is_not_a_cluster_name(demo, clusters):
+    r = _my_usage_clusters(demo, clusters)
+    assert r.is_error and "clusters" in r.content[0].text and "hpc" in r.content[0].text
+
+
+def test_my_usage_clusters_schema_allows_a_list_or_a_name_and_keeps_the_enum(demo):
+    prop = tool_schema(demo.server(), "my_usage")["properties"]["clusters"]
+    text = json.dumps(prop)
+    assert '"array"' in text and '"string"' in text and '"hpc"' in text and '"owens"' in text
+
+
+DEMO_CALL = {"realm": "Jobs", "statistic": "total_cpu_hours", "group_by": "resource",
+             "start": "2026-11-01", "end": "2026-11-30"}
+
+
+@pytest.mark.parametrize("clusters", ["hpc", '["hpc"]', ["hpc"], '["hpc", "owens"]', None])
+def test_my_usage_published_schema_accepts_each_form_of_clusters(demo, clusters):
+    import jsonschema
+
+    schema = next(t.input_schema for t in list_tools(demo.server()) if t.name == "my_usage")
+    jsonschema.validate({**DEMO_CALL, "clusters": clusters}, schema)
+
+
+def test_my_usage_published_schema_still_limits_a_list_to_the_cluster_names(demo):
+    import jsonschema
+
+    schema = next(t.input_schema for t in list_tools(demo.server()) if t.name == "my_usage")
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({**DEMO_CALL, "clusters": ["nowhere"]}, schema)
+
+
+@pytest.mark.parametrize("clusters", ["hpc", '["hpc"]', ["hpc"]])
+def test_my_usage_with_each_form_of_clusters_asks_only_resource_13(demo, clusters):
+    r = call_raw(demo.server(), "my_usage", **DEMO_CALL, clusters=clusters)
+    assert not r.is_error, r.content[0].text
+    asked = {q.url.params["resource_filter"] for q in demo.data_requests if "username_filter" in q.url.params}
+    assert asked == {"13"}
+
+
+@pytest.mark.parametrize("clusters", ["nowhere", '["nowhere"]', '["hpc", "nowhere"]'])
+def test_my_usage_unknown_name_in_a_string_gives_the_clear_error(demo, clusters):
+    r = call_raw(demo.server(), "my_usage", **DEMO_CALL, clusters=clusters)
+    text = r.content[0].text
+    assert r.is_error and "`clusters" in text and "'nowhere'" in text and "use one of: hpc, owens" in text
+    assert "Traceback" not in text and not demo.data_requests
+
+
+@pytest.mark.parametrize("clusters", ["hpc,owens", " hpc , owens ", '"hpc"'])
+def test_my_usage_clusters_takes_a_comma_list_or_a_json_string(demo, clusters):
+    r = call_raw(demo.server(), "my_usage", **DEMO_CALL, clusters=clusters)
+    assert not r.is_error, r.content[0].text
+    wanted = {"hpc"} if clusters == '"hpc"' else {"hpc", "owens"}
+    asked = {q.url.params["resource_filter"] for q in demo.data_requests if "username_filter" in q.url.params}
+    assert asked == ({"13"} if wanted == {"hpc"} else {"13", "1"})
+
+
+@pytest.mark.parametrize("clusters", ["[]", "[[\"hpc\"]]", "hpc,nowhere", ",", ""])
+def test_my_usage_clusters_rejects_an_empty_or_nested_list(demo, clusters):
+    r = call_raw(demo.server(), "my_usage", **DEMO_CALL, clusters=clusters)
+    assert r.is_error and "Traceback" not in r.content[0].text and not demo.data_requests
+
+
+def test_my_usage_clusters_with_a_repeated_name_asks_once(demo):
+    r = call_raw(demo.server(), "my_usage", **DEMO_CALL, clusters=["hpc", "hpc"])
+    assert not r.is_error
+    asked = [q for q in demo.data_requests if "username_filter" in q.url.params and q.url.params["dataset_type"] == "aggregate"
+             and q.url.params["statistic"] == "total_cpu_hours"]
+    assert len(asked) == 1
+
+
+def test_my_usage_clusters_description_names_the_clusters_and_says_omit_for_all(demo):
+    prop = tool_schema(demo.server(), "my_usage")["properties"]["clusters"]
+    string = next(b for b in prop["anyOf"] if b.get("type") == "string")
+    assert "hpc" in string["description"] and "owens" in string["description"]
+    assert "every cluster" in prop["description"] and "omit" in prop["description"].lower()
+    assert "null" in prop["description"]
+
+
+@pytest.mark.parametrize("period", ["total", "week"])
+def test_my_usage_by_resource_text_names_the_resource_each_freshness_line_is_about(demo, period):
+    demo.fresh = {"13": "2026-11-20", "1": "2026-11-05"}
+    text = call(demo.server(), "my_usage", **{**DEMO_CALL, "statistic": "job_count"}, period=period)
+    labels = [line.strip().split(":")[0] for line in text.splitlines() if line.startswith("  ") and not line.startswith("    ")]
+    assert labels == ["owens (frearson)", "hpc"], text
+    through = re.findall(r"Data through \S+ \((\w+)\)", text)
+    assert sorted(through) == ["frearson", "hpc"]
+    assert all(any(name in label for label in labels) for name in through)
+
+
+def test_my_usage_with_null_clusters_asks_every_cluster_with_the_users_filter(demo):
+    r = call_raw(demo.server(), "my_usage", **DEMO_CALL, clusters="null")
+    assert not r.is_error, r.content[0].text
+    sent = [q for q in demo.data_requests if q.url.params["statistic"] == "total_cpu_hours"]
+    assert {q.url.params["resource_filter"] for q in sent} == {"13", "1"}
+    assert all(q.url.params["username_filter"] == "jesse" for q in sent)
+
+
 def test_usage_tools_take_a_period(demo):
     for name in ("site_usage", "my_usage"):
         prop = tool_schema(demo.server(), name)["properties"]["period"]

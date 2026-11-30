@@ -398,8 +398,9 @@ def my_usage(
     user's username and that cluster's resource ID, rows kept per cluster.
 
     The chart has one bar or line per cluster when there is no group-by, with the dimension
-    called resource; with a group-by it charts one cluster's groups, and across several
-    clusters there is no chart, since their groups can't share one ranking."""
+    called resource; grouped by resource across several clusters it is the same chart, since each
+    cluster's only group is its own resource. With another group-by it charts one cluster's groups,
+    and across several clusters there is no chart, since their groups can't share one ranking."""
     username = identity.username()
     if not username:
         raise NoIdentityError(identity.reason())
@@ -437,9 +438,10 @@ def my_usage(
     if several:
         notes.append("rows are per cluster and not summed, because some statistics (averages) cannot be added")
     own = ["your own jobs"]
-    # The probe's last days, by the names the chart uses: a cluster, or with a resource group-by the resource.
+    # The probe's last days, by the names the chart uses: a cluster, or on a single cluster's resource
+    # group-by the resource. Several clusters by resource draw the per-cluster chart, named by cluster.
     days = {c: fresh[rid] for c, rid in resource_ids.items()}
-    if group_by == "resource":
+    if group_by == "resource" and not several:
         days = {str(row["resource"]): fresh[resource_ids[c]] for c, rs in found.items() for row in rs}
     probed = _probed(realm, days, today)
 
@@ -448,9 +450,10 @@ def my_usage(
                       dimension in ("username", "resource") and group_by != "none", others, None,
                       probed=probed, **data)
 
-    if group_by == "none":
-        # One bar or line per cluster, named by cluster, ranked by value.
-        kept, others = _rank([(c, v) for c, rs in found.items() for _, v in aggregate_values(rs, "none", statistic)])
+    if group_by == "none" or (group_by == "resource" and several):
+        # One bar or line per cluster, named by cluster, ranked by value. Grouped by resource, each
+        # cluster's one group is its own resource, so it is this same chart.
+        kept, others = _rank([(c, v) for c, rs in found.items() for _, v in aggregate_values(rs, group_by, statistic)])
         if unit is None:
             # The text lists the clusters in the chart's order.
             order = {c: n for n, (c, _) in enumerate(kept)}
@@ -467,8 +470,12 @@ def my_usage(
         payload = chart("resource", own, others, series=series)
         drawn = _drawn(series, payload)
         period_rows = [row for name, value in kept
-                       for row in _period_rows([(name, value)], series, "none", statistic, unit, first, last, cluster=name,
+                       for row in _period_rows([(name, value)], series, group_by, statistic, unit, first, last, cluster=name,
                                                drawn=drawn)]
+        if group_by == "resource":
+            # The chart names a cluster; the rows also say which resource it is, for the text's label.
+            named = {c: str(row["resource"]) for c, rs in found.items() for row in rs[:1] if "resource" in row}
+            period_rows = [{**row, "resource": named.get(row["cluster"], row["cluster"])} for row in period_rows]
         if others:
             notes.append(_left_out(others))
         return UsageAnswer(period_rows, fresh, None, "; ".join(notes), last, unit=unit, start=first,
