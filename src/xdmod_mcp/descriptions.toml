@@ -35,3 +35,37 @@ person = "User"
 pi = "PI"
 jobsize = "Job Size"
 jobwalltime = "Job Wall Time"
+
+# Job performance. Described locally but never offered without the site's own
+# descriptor, because only the site's XDMoD says whether it has this data.
+[realms.SUPREMM]
+name = "Job performance"
+built_in = false
+description = "How jobs used the hardware they ran on: CPU, memory and GPU use, measured while the job ran."
+
+[realms.SUPREMM.statistics.avg_percent_cpu_user]
+description = "The share of the CPU time that went to the job's own work, averaged over jobs and weighted by core-hours."
+
+[realms.SUPREMM.statistics.avg_percent_cpu_idle]
+description = "The share of the CPU time that the job's cores sat idle, averaged over jobs and weighted by core-hours."
+
+[realms.SUPREMM.statistics.avg_cpuuserimb_per_core]
+description = "How unevenly the job's cores were used. 0% means every core did the same amount of work; higher means some cores did much less."
+
+[realms.SUPREMM.statistics.avg_max_memory_per_core]
+description = "The highest share of a node's memory the job used, weighted by core-hour across jobs. It is measured against the node, not the job's request."
+
+[realms.SUPREMM.statistics.avg_memory_per_core]
+description = "The memory the job used per core, averaged over jobs and weighted by core-hours."
+
+[realms.SUPREMM.statistics.avg_percent_gpu_usage]
+description = "The share of the time the job's GPUs were busy, averaged over jobs and weighted by GPU-hours."
+
+[realms.SUPREMM.statistics.avg_percent_gpu_active]
+description = "The share of the time the job's GPUs were busy, averaged over jobs and weighted by GPU-hours."
+
+[realms.SUPREMM.statistics.avg_percent_gpu0_nv_utilization]
+description = "How busy the job's first GPU was, averaged over jobs and weighted by GPU-hours. It reflects that GPU only, not the job's other GPUs."
+
+[realms.SUPREMM.statistics.wall_time_accuracy]
+description = "How much of the requested wall time the jobs actually used. 100% means they ran for exactly as long as requested."

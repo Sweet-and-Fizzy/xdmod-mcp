@@ -1,8 +1,11 @@
-from datetime import date
+import json
+import re
 
-from helpers import call, call_raw, tool_names, tool_schema
+import pytest
+
+from helpers import call, call_raw, list_tools, tool_names, tool_schema
 from xdmod_mcp.identity import FixedIdentity, NoIdentity
-from xdmod_mcp.server import build_server
+from xdmod_mcp.server import CHART_SHOWN, build_server
 
 
 def user_server(env, **kw):
@@ -44,12 +47,12 @@ def test_find_my_job_states_its_freshness(server_env):
 
 def test_find_my_job_rejects_a_bad_date_as_a_tool_error(server_env):
     result = call_raw(user_server(server_env), "find_my_job", cluster="owens", job_id="1", started_at="yesterday")
-    assert result.isError and "started_at" in result.content[0].text
+    assert result.is_error and "started_at" in result.content[0].text
 
 
 def test_unknown_cluster_is_a_tool_error(server_env):
     result = call_raw(user_server(server_env), "my_recent_jobs", cluster="nowhere")
-    assert result.isError and "unknown cluster 'nowhere'" in result.content[0].text
+    assert result.is_error and "'nowhere'" in result.content[0].text and "owens, pitzer" in result.content[0].text
 
 
 def test_my_recent_jobs_states_freshness(server_env):
@@ -74,13 +77,13 @@ def test_my_usage_defaults_to_every_cluster(server_env):
 def test_an_ambiguous_name_is_a_tool_error_with_candidates(server_env):
     result = call_raw(build_server(*server_env.args()), "site_usage", realm="Jobs", statistic="job_count",
                       group_by="person", start="2017-01-01", end="2017-01-01", filters={"person": "smith"})
-    assert result.isError and "Smith, A" in result.content[0].text and "Smith, B" in result.content[0].text
+    assert result.is_error and "Smith, A" in result.content[0].text and "Smith, B" in result.content[0].text
 
 
 def test_a_bad_date_is_a_tool_error(server_env):
     result = call_raw(build_server(*server_env.args()), "site_usage", realm="Jobs", statistic="job_count",
                       group_by="resource", start="2016/12/01", end="2016-12-31")
-    assert result.isError and "YYYY-MM-DD" in result.content[0].text
+    assert result.is_error and "YYYY-MM-DD" in result.content[0].text
 
 
 def test_the_token_never_appears_in_answers(server_env):
@@ -114,6 +117,376 @@ def test_a_date_only_submitted_at_finds_the_job(server_env):
 
 def test_find_my_job_asks_for_a_time_with_an_offset(server_env):
     server = user_server(server_env)
-    import asyncio
-    tool = next(t for t in asyncio.run(server.list_tools()) if t.name == "find_my_job")
+    tool = next(t for t in list_tools(server) if t.name == "find_my_job")
     assert "offset" in tool.description
+
+
+def test_every_tool_is_annotated_read_only_with_a_title(server_env):
+    for tool in list_tools(user_server(server_env)):
+        a = tool.annotations
+        assert (a.read_only_hint, a.destructive_hint, a.idempotent_hint, a.open_world_hint) == (True, False, True, True), tool.name
+        assert tool.title, tool.name
+
+
+def test_descriptions_say_when_to_use_and_what_they_do_not_return(server_env):
+    import re
+
+    for tool in list_tools(user_server(server_env)):
+        d = tool.description
+        assert len(re.findall(r"[.!?](\s|$)", d)) >= 4, tool.name
+        assert re.search(r"\b(use|instead)\b", d, re.I), tool.name
+
+
+# -- strict inputs, structured results and response formats ------------------
+
+def test_every_tool_has_an_output_schema_and_described_inputs(server_env):
+    for tool in list_tools(user_server(server_env)):
+        assert tool.output_schema, tool.name
+        props = tool.input_schema.get("properties", {})
+        assert "response_format" in props
+        for name, prop in props.items():
+            assert prop.get("description"), f"{tool.name}.{name}"
+
+
+def test_inputs_reject_extra_arguments_in_the_schema(server_env):
+    server = user_server(server_env)
+    for tool in list_tools(server):
+        assert tool.input_schema.get("additionalProperties") is False, tool.name
+    assert set(tool_schema(server, "describe_xdmod")["properties"]) == {"response_format"}
+
+
+def test_constraints_are_in_the_schema(server_env):
+    s = user_server(server_env)
+    assert tool_schema(s, "my_recent_jobs")["properties"]["days"]["maximum"] == 60
+    assert "pattern" in tool_schema(s, "site_usage")["properties"]["start"]
+    assert tool_schema(s, "find_my_job")["properties"]["cluster"]["enum"] == ["owens", "pitzer"]
+
+
+def test_concise_is_short_and_detailed_adds_the_json(server_env):
+    s = user_server(server_env)
+    concise = call_raw(s, "find_my_job", cluster="owens", job_id="2309582")
+    detailed = call_raw(s, "find_my_job", cluster="owens", job_id="2309582", response_format="detailed")
+    assert len(concise.content) == 1 and "Data through" in concise.content[0].text
+    assert len(detailed.content) == 2 and json.loads(detailed.content[1].text)["state"] == "found"
+    assert concise.structured_content["state"] == "found"
+
+
+def test_structured_content_is_served_in_both_eras(server_env):
+    for mode in ("legacy", "auto"):
+        r = call_raw(user_server(server_env), "my_recent_jobs", mode=mode, cluster="owens")
+        assert not r.is_error and r.structured_content["jobs"][0]["job_id"], mode
+
+
+@pytest.mark.parametrize("tool,args,expect", [
+    ("my_recent_jobs", {"cluster": "owens", "days": 365}, "days"),
+    ("site_usage", {"realm": "Jobs", "statistic": "job_count", "group_by": "none", "start": "25/11/2026", "end": "2026-11-25", "filters": {}}, "start"),
+    ("describe_xdmod", {"surprise": 1}, "surprise"),
+])
+def test_bad_inputs_are_tool_errors_that_name_the_field(server_env, tool, args, expect):
+    r = call_raw(user_server(server_env), tool, **args)
+    assert r.is_error and expect in r.content[0].text
+
+
+@pytest.mark.parametrize("tool,args,valid", [
+    ("my_recent_jobs", {"cluster": "owens", "days": 365}, "14"),
+    ("site_usage", {"realm": "Jobs", "statistic": "job_count", "group_by": "none", "start": "25/11/2026", "end": "2026-11-25"}, "YYYY-MM-DD"),
+    ("describe_xdmod", {"surprise": 1}, "response_format"),
+    ("my_recent_jobs", {"cluster": "nowhere"}, "owens"),
+    ("find_my_job", {"cluster": "owens"}, "job_id"),
+])
+def test_a_bad_input_error_shows_a_valid_value_without_a_traceback(server_env, tool, args, valid):
+    text = call_raw(user_server(server_env), tool, **args).content[0].text
+    assert valid in text and "Traceback" not in text and "errors.pydantic.dev" not in text
+
+
+def test_a_large_result_is_truncated_with_a_hint(server_env_many_jobs):
+    r = call_raw(server_env_many_jobs.server(), "my_recent_jobs", cluster="owens", days=60, response_format="detailed")
+    assert r.structured_content["truncated"] and "fewer days" in r.content[0].text
+    total = int(re.search(r"only the newest 50 of (\d+) jobs", r.content[0].text).group(1))
+    assert f"The newest 50 of your {total} jobs on owens in the last 60 days" in r.content[0].text
+    assert len(r.structured_content["jobs"]) == 50
+    assert len(r.content[0].text) / 4 < 25000
+
+
+def test_an_empty_answer_is_valid_and_states_freshness(server_env):
+    r = call_raw(user_server(server_env), "my_recent_jobs", cluster="owens", days=1)
+    assert r.structured_content["jobs"] == [] and r.structured_content["freshness"]
+
+
+def test_usage_rows_are_capped_with_a_hint(server_env, monkeypatch):
+    import xdmod_mcp.client as client_module
+
+    many = [{"queue": f"q{n}", "job_count": str(n)} for n in range(150)]
+    monkeypatch.setattr(client_module.Client, "aggregate", lambda self, *a, **k: many)
+    r = call_raw(build_server(*server_env.args()), "site_usage", realm="Jobs", statistic="job_count",
+                 group_by="queue", start="2016-12-01", end="2016-12-31")
+    assert len(r.structured_content["rows"]) == 100 and r.structured_content["truncated"]
+    assert "filter" in r.content[0].text and "group-by" in r.content[0].text
+
+
+def test_describe_says_own_questions_cannot_be_answered_without_a_user(server_env):
+    text = call(build_server(*server_env.args(identity=NoIdentity("no XDMoD token is connected"))), "describe_xdmod")
+    assert "your own jobs or usage cannot be answered" in text
+
+
+def test_job_times_are_in_the_users_time_zone_with_the_offset(tz):
+    from datetime import datetime, timezone
+    from xdmod_mcp.server import _when
+    tz("America/New_York")
+    assert _when(datetime(2017, 1, 1, 4, 30, tzinfo=timezone.utc)) == "2016-12-31 23:30 EST (UTC-05:00)"
+    tz("Asia/Kolkata")
+    assert _when(datetime(2017, 1, 1, 4, 30, tzinfo=timezone.utc)) == "2017-01-01 10:00 IST (UTC+05:30)"
+    assert _when(None) == "unknown"
+
+
+def test_a_job_missing_from_a_default_window_names_the_dates_and_how_to_widen(server_env):
+    text = call(user_server(server_env), "find_my_job", cluster="owens", job_id="9999999")
+    assert re.search(r"Job 9999999 on owens was not found in your jobs from \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d\.", text), text
+    assert "give when it was submitted" in text
+    assert "not found among your jobs" not in text
+
+
+def test_a_job_missing_from_a_window_built_from_its_times_is_not_found(server_env):
+    text = call(user_server(server_env), "find_my_job", cluster="owens", job_id="9999999",
+                submitted_at="2016-12-29T10:00:00+00:00", started_at="2016-12-29T10:05:00+00:00", wallclock_seconds=3600)
+    assert "Job 9999999 on owens was not found among your jobs." in text, text
+
+
+# -- usage by period and its chart ------------------------------------------------
+
+def test_text_rows_and_chart_series_are_the_same_groups_in_the_same_order(demo):
+    demo.use_queues(11)
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="queue",
+                 start="2026-11-02", end="2026-11-22", period="day")
+    assert not r.is_error, r.content[0].text
+    rows = r.structured_content["rows"]
+    groups = [row["group"] for row in rows if row["period"] is None]
+    series = [s["name"] for s in r.structured_content["chart"]["series"]]
+    assert groups == series == [f"queue-{n:02d}" for n in range(11, 3, -1)]
+    text = r.content[0].text
+    assert [text.index(f"  {g}: ") for g in groups] == sorted(text.index(f"  {g}: ") for g in groups)
+    assert "3 more groups left out" in text and r.structured_content["chart"]["others_count"] == 3
+    assert "2026-11-02: 1" in text and len([row for row in rows if row["period"]]) == 8 * 21
+
+
+def test_a_period_answer_is_not_cut_at_the_row_cap(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="resource",
+                 start="2026-08-01", end="2026-11-22", period="day")
+    assert not r.structured_content["truncated"] and len(r.structured_content["rows"]) > 100
+
+
+def test_a_weekly_average_is_a_tool_error(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="avg_waitduration_hours", group_by="resource",
+                 start="2026-11-02", end="2026-11-22", period="week")
+    assert r.is_error and "weeks are offered only for totals" in r.content[0].text
+
+
+def test_detailed_text_has_no_chart_field_but_structured_content_does(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="resource",
+                 start="2026-11-02", end="2026-11-22", period="week", response_format="detailed")
+    assert "chart" not in json.loads(r.content[1].text)
+    assert r.structured_content["chart"]["unit"] == "Week"
+
+
+def test_an_answer_without_a_chart_leaves_the_field_out(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="none",
+                 start="2026-11-02", end="2026-11-22")
+    assert "chart" not in r.structured_content
+
+
+def test_my_usage_chart_link_is_null(demo):
+    r = call_raw(demo.server(), "my_usage", realm="Jobs", statistic="job_count", group_by="none",
+                 start="2026-11-02", end="2026-11-22", period="day")
+    assert not r.is_error, r.content[0].text
+    assert r.structured_content["chart"]["link"] is None
+    assert [s["name"] for s in r.structured_content["chart"]["series"]] == ["owens", "hpc"]
+
+
+def test_usage_tools_take_a_period(demo):
+    for name in ("site_usage", "my_usage"):
+        prop = tool_schema(demo.server(), name)["properties"]["period"]
+        assert prop["enum"] == ["total", "day", "week", "month"] and prop["default"] == "total"
+
+
+def test_a_long_period_answer_cut_at_32_kib_keeps_its_freshness_and_notes(demo):
+    # ood-agent cuts a tool's text at 32 KiB; the cut must take rows, never these lines.
+    demo.use_queues(11)
+    demo.fresh = {"13": "2026-11-22", "1": "2026-11-22"}
+    text = call(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="queue",
+                start="2025-10-25", end="2026-11-28", period="day")
+    assert len(text.encode()) > 32 * 1024
+    cut = text.encode()[: 32 * 1024].decode(errors="ignore")
+    assert "Data through 2026-11-22" in cut
+    assert "3 more groups left out" in cut
+    assert text.index("Data through") < text.index("    2025-10-25:")
+
+
+def test_an_ordered_bucket_answer_lists_every_bucket_in_the_charts_order(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="jobsize",
+                 start="2026-11-02", end="2026-11-22")
+    text = r.content[0].text
+    names = [c["name"] for c in r.structured_content["chart"]["categories"]]
+    assert [text.index(f"  {n}: job_count:") for n in names] == sorted(text.index(f"  {n}: job_count:") for n in names)
+    assert "  2: job_count: 0" in text and "  257 - 512: job_count: 0" in text
+
+
+def test_a_charted_answer_tells_the_model_the_user_sees_the_chart(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="resource",
+                 start="2026-11-02", end="2026-11-22", period="week")
+    assert not r.is_error and "chart" in r.structured_content
+    first = r.content[0].text.splitlines()[0]
+    assert first == CHART_SHOWN, first
+    assert "2026-11-02" in r.content[0].text, "every value is still in the text"
+
+
+def test_an_answer_without_a_chart_has_no_chart_line(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="none",
+                 start="2026-11-02", end="2026-11-22")
+    assert "chart" not in r.structured_content
+    assert CHART_SHOWN not in r.content[0].text
+
+
+def test_no_description_claims_the_tools_lack_job_performance_data():
+    from xdmod_mcp import server as s
+    for text in (s.DESCRIBE_XDMOD, s.SITE_USAGE, s.FIND_MY_JOB, s.MY_RECENT_JOBS, s.MY_USAGE):
+        assert "don't give job performance data" not in text, text
+
+
+def test_job_tool_descriptions_give_performance_and_name_the_limit_as_the_tools():
+    from xdmod_mcp import server as s
+    for text in (s.DESCRIBE_XDMOD, s.SITE_USAGE, s.FIND_MY_JOB, s.MY_RECENT_JOBS, s.MY_USAGE):
+        assert "This version" not in text and "this version" not in text, text
+        if text in (s.SITE_USAGE, s.MY_USAGE):
+            assert "SUPREMM realm, give a role from describe_xdmod's performance list" in text, text
+        elif text == s.DESCRIBE_XDMOD:
+            assert "find_my_job and my_recent_jobs give each job's performance summary" in text, text
+            assert "a limit of these tools, not of XDMoD" in text, text
+        else:
+            assert "These tools don't give job performance data" not in text, text
+            assert "performance summary" in text and "share of the node's memory" in text, text
+            assert "a limit of this tool, not of XDMoD" in text, text
+
+
+def test_describe_reports_job_performance_when_the_site_has_it(server_env):
+    server_env.descriptor = "get_dw_descripter_supremm.json"
+    server = user_server(server_env)
+    result = call_raw(server, "describe_xdmod")
+    performance = result.structured_content["performance"]
+    assert performance["available"] is True
+    assert performance["statistics"]["cpu_idle"] == "avg_percent_cpu_idle"
+    text = call(server, "describe_xdmod")
+    assert re.search(r"^Job performance data: available", text, re.M)
+    assert "cpu_idle → avg_percent_cpu_idle" in text
+
+
+def test_describe_says_when_the_site_has_no_job_performance(server_env):
+    server = user_server(server_env)
+    performance = call_raw(server, "describe_xdmod").structured_content["performance"]
+    assert performance["available"] is False
+    assert "Job performance data: not available at this site" in call(server, "describe_xdmod")
+
+
+def _job_text(env, job_id, **kw):
+    return call(env.server(), "find_my_job", cluster="hpc", job_id=job_id, response_format="detailed",
+                started_at=kw.get("started_at", "2026-11-28T16:08:28+00:00"), wallclock_seconds=20)
+
+
+def test_find_my_job_gives_the_jobs_performance_and_names_what_it_asked_for(demo_supremm):
+    text = _job_text(demo_supremm, "4300019")
+    assert ("performance: CPU busy 93%, idle 3%; peak memory 19% of the node's memory "
+            "(XDMoD measures against the node; this job asked for 256 MiB)") in text
+    for word in ("efficient", "inefficient", "waste"):
+        assert word not in text
+
+
+def test_a_job_with_no_summary_says_so(demo_supremm):
+    text = _job_text(demo_supremm, "4300059", started_at="2026-11-28T19:53:44+00:00")
+    assert "performance: no performance summary (summaries can arrive later than accounting, and not every job gets one)" in text
+
+
+def test_a_site_without_job_performance_adds_no_performance_line(demo):
+    assert "performance" not in _job_text(demo, "4300019")
+
+
+def test_recent_jobs_concise_line_gives_gpu_use(demo_supremm):
+    text = call(demo_supremm.server(), "my_recent_jobs", cluster="hpc", days=7)
+    line = next(l for l in text.splitlines() if l.startswith("4300072"))
+    assert "GPU 0%" in line
+
+
+def test_the_concise_recent_jobs_line_names_the_memory(demo_supremm):
+    text = call(demo_supremm.server(), "my_recent_jobs", cluster="hpc", days=7)
+    line = next(l for l in text.splitlines() if l.startswith("4300019"))
+    assert ("peak memory 19% of the node's memory (XDMoD measures against the node; "
+            "this job asked for 256 MiB)") in line
+
+
+def test_the_concise_find_my_job_line_names_the_request_beside_the_memory(demo_supremm):
+    text = call(demo_supremm.server(), "find_my_job", cluster="hpc", job_id="4300019",
+                started_at="2026-11-28T16:08:28+00:00", wallclock_seconds=20)
+    assert ("peak memory 19% of the node's memory (XDMoD measures against the node; "
+            "this job asked for 256 MiB)") in text
+
+
+def test_without_a_request_the_memory_says_the_basis_is_the_node(demo_supremm):
+    from xdmod_mcp.answers import Job, JobPerformance
+    from xdmod_mcp.server import _job_summary
+
+    perf = JobPerformance.from_row({"Peak Memory Usage Ratio": "0.19", "CPU User": "50", "CPU Idle": "50"})
+    job = Job(job_id="1", resource=None, queue=None, exit_state=None, exit_code=None, submitted=None, started=None,
+              ended=None, cores=1, requested_cores=None, wall_seconds=None, requested_wall_seconds=None,
+              memory_used=None, requested_memory=None, wait_seconds=None, performance=perf,
+              performance_state="summarized")
+    text = _job_summary(job)
+    assert "peak memory 19% of the node's memory (XDMoD measures against the node, not the job's request)" in text
+    assert "1 core," in text and "1 cores" not in text
+
+
+def test_an_unreadable_summary_reads_as_could_not_be_read(demo_supremm):
+    demo_supremm.raw_texts["SUPREMM"] = '{"success": false, "message": "boom"}'
+    text = call(demo_supremm.server(), "my_recent_jobs", cluster="hpc", days=7)
+    assert "performance summary could not be read" in text
+    assert "XDMoD's performance summaries could not be read" in text
+    assert "no performance summary" not in text
+
+
+def test_a_job_that_ran_on_one_core_says_core(demo_supremm):
+    text = _job_text(demo_supremm, "4300019")
+    assert not re.search(r"\b1 cores\b", text)
+
+
+def test_the_concise_line_with_no_cpu_says_cpu_use_not_recorded():
+    from xdmod_mcp.answers import Job, JobPerformance
+    from xdmod_mcp.server import _job_summary
+
+    perf = JobPerformance.from_row({"Peak Memory Usage Ratio": "0.19"})
+    job = Job(job_id="1", resource=None, queue=None, exit_state=None, exit_code=None, submitted=None, started=None,
+              ended=None, cores=None, requested_cores=None, wall_seconds=None, requested_wall_seconds=None,
+              memory_used=None, requested_memory=None, wait_seconds=None, performance=perf,
+              performance_state="summarized")
+    text = _job_summary(job)
+    assert "CPU use not recorded" in text and "not recorded busy" not in text
+
+
+def test_site_usage_of_performance_needs_a_signed_in_user(demo_supremm):
+    r = call_raw(demo_supremm.server(NoIdentity("off")), "site_usage", realm="SUPREMM", statistic="cpu_idle",
+                 group_by="queue", start="2026-11-02", end="2026-11-22")
+    assert r.is_error and "performance statistics need a signed-in user" in r.content[0].text
+    assert demo_supremm.data_requests == []
+
+
+def test_a_usage_answer_for_a_role_names_the_statistic_and_its_label(demo_supremm):
+    text = call(demo_supremm.server(), "my_usage", realm="SUPREMM", statistic="cpu_idle", group_by="none",
+                start="2026-11-02", end="2026-11-22", clusters=["hpc"])
+    assert "Your cpu_idle (avg_percent_cpu_idle: Avg CPU %: Idle: weighted by core-hour) by none" in text
+
+
+def test_usage_rows_asked_for_by_role_are_read_by_the_statistic_id_they_stand_for():
+    from datetime import date
+    from xdmod_mcp.server import _usage
+    from xdmod_mcp.usage import UsageAnswer
+
+    answer = UsageAnswer([{"cluster": "hpc", "none": "SUPREMM", "avg_percent_cpu_idle": "18.8"}],
+                         {}, None, end=date(2026, 11, 30))
+    usage = _usage(answer, "cpu_idle", "none", str, "x", key="avg_percent_cpu_idle")
+    assert usage.statistic == "cpu_idle" and usage.rows[0].value == 18.8

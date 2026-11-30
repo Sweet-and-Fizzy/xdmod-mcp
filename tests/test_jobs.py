@@ -7,17 +7,6 @@ from xdmod_mcp.identity import NoIdentity
 from xdmod_mcp.jobs import NoIdentityError, find_job, job_window, normalize_job_id, recent_jobs
 
 
-@pytest.fixture
-def tz(monkeypatch):
-    """Set the process time zone, as ood-agent does for tool servers."""
-    def use(name):
-        monkeypatch.setenv("TZ", name)
-        time.tzset()
-    yield use
-    monkeypatch.undo()
-    time.tzset()
-
-
 @pytest.mark.parametrize("raw,expected", [("12345", ("12345", None)), ("12345_7", ("12345", "7")),
     ("12345[7]", ("12345", "7")), ("1234+0", ("1234", None)), ("12345.batch", None), ("abc", None)])
 def test_normalize_job_id(raw, expected):
@@ -44,6 +33,16 @@ def test_a_future_time_is_rejected():
         job_window(datetime(2017, 2, 1), None, None, date(2017, 1, 9), 7)
 
 
+def test_a_time_one_day_after_today_is_allowed_for_time_zone_skew():
+    today = date(2017, 1, 9)
+    start, end, _ = job_window(datetime(2017, 1, 10, 1, 0), None, None, today, 7)
+    assert start == date(2017, 1, 8) and end == today
+    start, end, _ = job_window(None, datetime(2017, 1, 10, 1, 0), 3600, today, 7)
+    assert end == today
+    with pytest.raises(ValueError, match="future"):
+        job_window(datetime(2017, 1, 11, 1, 0), None, None, today, 7)
+
+
 def test_a_start_after_the_end_is_rejected():
     with pytest.raises(ValueError, match="after"):
         job_window(datetime(2017, 1, 5), datetime(2017, 1, 5), -3600 * 72, date(2017, 1, 9), 7)
@@ -51,18 +50,18 @@ def test_a_start_after_the_end_is_rejected():
 
 def test_finds_the_job_with_one_username_and_one_resource(env):
     answer = find_job(*env.args(job_id="2309582"))
-    assert answer.state == "found" and answer.job["Exit State"]
+    assert answer.state == "found" and answer.job.exit_state
     assert answer.fresh_through == date(2017, 1, 1)
     assert env.seen[-1].url.params["filters[username]"] == "jsmith"
     assert env.seen[-1].url.params["filters[resource]"] == "1"
     requested = env.seen[-1].url.params["fields"].split(",")
     # XDMoD rejects the "(Timestamp)" label in `fields`, though it uses it in the output.
     assert not any("(Timestamp)" in f for f in requested)
-    assert {f.removesuffix(" (Timestamp)") for f in answer.job} <= set(requested)
+    assert {"Local Job Id", "End Time", "Requested memory"} <= set(requested)
 
 
 def test_finds_an_array_task_by_either_spelling(env):
-    assert find_job(*env.args(job_id="2309600_3")).job["Local Job Id"] == "2309600[3]"
+    assert find_job(*env.args(job_id="2309600_3")).job.job_id == "2309600[3]"
 
 
 def test_a_matching_submit_time_chooses_among_matches_and_a_lone_match_is_never_excluded(env):
@@ -80,9 +79,9 @@ def test_a_submit_time_picks_the_matching_job_among_several(env, monkeypatch):
     ]
     monkeypatch.setattr(env.client, "raw", lambda *a, **k: (rows, False))
     a = find_job(*env.args(job_id="77", submitted_at=datetime.fromtimestamp(1050, timezone.utc)))
-    assert a.job["Exit State"] == "FAILED"
+    assert a.job.exit_state == "FAILED"
     b = find_job(*env.args(job_id="77", submitted_at=datetime.fromtimestamp(3000000, timezone.utc)))
-    assert b.state == "found" and b.job["Exit State"] == "COMPLETED" and "submit time" in b.note
+    assert b.state == "found" and b.job.exit_state == "COMPLETED" and "submit time" in b.note
 
 
 def test_a_naive_time_is_local_time(env, tz):
@@ -103,7 +102,7 @@ def test_an_evening_time_with_an_offset_is_not_tomorrow(tz):
     start, end, _ = job_window(evening, None, None, date(2026, 11, 25), 7)
     assert start == date(2026, 11, 24) and end == date(2026, 11, 25)
     with pytest.raises(ValueError, match="future"):
-        job_window(datetime(2026, 11, 26, 1, 0, tzinfo=timezone(timedelta(hours=-5))), None, None, date(2026, 11, 25), 7)
+        job_window(datetime(2026, 11, 27, 1, 0, tzinfo=timezone(timedelta(hours=-5))), None, None, date(2026, 11, 25), 7)
 
 
 def test_an_old_submit_date_gives_a_capped_window_with_a_note():
@@ -155,7 +154,7 @@ def test_a_reused_job_id_returns_the_latest_ending_job_and_says_so(env, monkeypa
     ]
     monkeypatch.setattr(env.client, "raw", lambda *a, **k: (rows, False))
     a = find_job(*env.args(job_id="77"))
-    assert a.job["Exit State"] == "COMPLETED" and "2 jobs" in a.note and "end time" in a.note
+    assert a.job.exit_state == "COMPLETED" and "2 jobs" in a.note and "end time" in a.note
 
 
 def test_missing_job_with_no_times_is_not_found_and_mentions_freshness(env):
@@ -177,7 +176,7 @@ def test_no_identity_is_refused_with_its_reason(env):
 
 def test_recent_jobs_are_the_users_newest_first(env):
     rows, fresh, note = recent_jobs(*env.recent_args(days=14))
-    ends = [r["End Time (Timestamp)"] for r in rows]
+    ends = [r.ended for r in rows]
     assert rows and ends == sorted(ends, reverse=True) and fresh is not None
     assert env.seen[-1].url.params["filters[username]"] == "jsmith"
     assert env.seen[-1].url.params["filters[resource]"] == "1"
@@ -186,3 +185,124 @@ def test_recent_jobs_are_the_users_newest_first(env):
 def test_recent_jobs_days_out_of_range_is_noted(env):
     _, _, note = recent_jobs(*env.recent_args(days=365))
     assert "60" in note
+
+
+# -- each job's performance summary ------------------------------------------
+
+def test_a_summarized_job_carries_its_measures(demo_supremm):
+    answer = find_job(*demo_supremm.job_args(job_id="4300019"))
+    perf = answer.job.performance
+    assert answer.job.performance_state == "summarized"
+    assert perf.peak_memory_of_node == pytest.approx(0.188, abs=0.01) and perf.cpu_user == pytest.approx(0.93)
+    assert perf.cpu_system == pytest.approx(0.04) and perf.cpu_idle == pytest.approx(0.03)
+    assert perf.gpu_utilization is None  # XDMoD left it empty: not recorded, not 0
+
+
+def test_a_zero_gpu_utilization_is_a_measured_zero(demo_supremm):
+    jobs, _, _ = recent_jobs(*demo_supremm.recent_args(days=7))
+    train = next(j for j in jobs if j.job_id == "4300072")
+    assert train.performance.gpu_utilization == 0
+
+
+def test_a_job_without_a_summary_says_none_not_zero(demo_supremm):
+    answer = find_job(*demo_supremm.job_args(job_id="4300059"))
+    assert answer.job.performance_state == "none" and answer.job.performance is None
+
+
+def test_the_performance_request_carries_one_username_and_one_resource(demo_supremm):
+    find_job(*demo_supremm.job_args(job_id="4300019"))
+    supremm = demo_supremm.raw_requests("SUPREMM")
+    assert len(supremm) == 1
+    assert supremm[0].url.params["filters[username]"] == "jesse" and supremm[0].url.params["filters[resource]"] == "13"
+
+
+def test_a_same_id_summary_with_another_end_time_is_not_attached(demo_supremm_reused_id):
+    answer = find_job(*demo_supremm_reused_id.job_args(job_id="4300019"))
+    assert answer.job.performance_state == "none" and answer.job.performance is None
+
+
+def test_no_supremm_realm_means_no_performance_request(demo):
+    answer = find_job(*demo.job_args(job_id="4300019"))
+    jobs, _, _ = recent_jobs(*demo.recent_args(days=7))
+    assert demo.raw_requests("SUPREMM") == []
+    assert answer.job.performance_state == "not_available" and answer.job.performance is None
+    assert {j.performance_state for j in jobs} == {"not_available"}
+
+
+def test_recent_jobs_make_one_performance_request_for_all(demo_supremm):
+    jobs, _, _ = recent_jobs(*demo_supremm.recent_args(days=7))
+    assert len(demo_supremm.raw_requests("SUPREMM")) == 1
+    assert {j.job_id for j in jobs if j.performance_state == "summarized"} >= {"4300072", "4300073"}
+    assert next(j for j in jobs if j.job_id == "4300059").performance_state == "none"
+
+
+def test_requested_memory_unit_strings_become_bytes(demo):
+    answer = find_job(*demo.job_args(job_id="4300019"))
+    assert answer.job.requested_memory == 256 * 1024 ** 2
+    jobs, _, _ = recent_jobs(*demo.recent_args(days=7))
+    by_id = {j.job_id: j.requested_memory for j in jobs}
+    assert by_id["4300014"] == 1024 ** 3 and by_id["4300073"] == 500 * 1024 ** 2
+
+
+def test_the_performance_request_sends_the_field_aliases(demo_supremm):
+    from xdmod_mcp.performance import PERF_FIELDS
+
+    find_job(*demo_supremm.job_args(job_id="4300019"))
+    sent = demo_supremm.raw_requests("SUPREMM")[0].url.params["fields"].split(",")
+    assert sent == PERF_FIELDS
+    assert sent[0] == "local_job_id" and "end_time_ts" in sent and "cpu_user" in sent
+    assert "Local Job Id" not in sent
+
+
+def test_a_failed_performance_read_leaves_the_jobs_unattached_and_says_so(demo_supremm):
+    demo_supremm.raw_texts["SUPREMM"] = '{"success": false, "message": "boom"}'
+    answer = find_job(*demo_supremm.job_args(job_id="4300019"))
+    assert answer.state == "found" and answer.job.performance is None
+    assert answer.job.performance_state == "unread"
+    assert "XDMoD's performance summaries could not be read" in answer.note
+    jobs, _, note = recent_jobs(*demo_supremm.recent_args(days=7))
+    assert jobs and {j.performance_state for j in jobs} == {"unread"}
+    assert "XDMoD's performance summaries could not be read" in note
+
+
+def test_a_capped_performance_read_does_not_call_unmatched_jobs_none(demo_supremm, monkeypatch):
+    import xdmod_mcp.jobs as jobs_module
+
+    monkeypatch.setattr(jobs_module, "summaries", lambda *a, **k: ([], True))
+    answer = find_job(*demo_supremm.job_args(job_id="4300019"))
+    assert answer.job.performance_state == "unread"
+    assert "the performance read stopped at" in answer.note
+
+
+def test_summaries_say_when_the_row_cap_cut_them_short(demo_supremm):
+    from xdmod_mcp.performance import summaries
+
+    rows, capped = summaries(demo_supremm.client, "jesse", "13", date(2026, 11, 20), date(2026, 11, 30), 3)
+    assert len(rows) == 3 and capped is True
+
+
+def _array_job(job_id):
+    from xdmod_mcp.answers import Job
+
+    return Job.from_row({"Local Job Id": job_id, "End Time (Timestamp)": "1800000000"})
+
+
+def _summary(job_id):
+    return {"Local Job Id": job_id, "End Time (Timestamp)": "1800000000", "CPU User": "0.5"}
+
+
+def test_an_array_task_matches_a_summary_that_spells_it_differently():
+    from xdmod_mcp.jobs import attach
+
+    for jobs_spelling, summary_spelling in (("12345_7", "12345[7]"), ("12345[7]", "12345_7")):
+        job = _array_job(jobs_spelling)
+        attach([job], [_summary(summary_spelling)])
+        assert job.performance_state == "summarized" and job.performance.cpu_user == 0.5
+
+
+def test_a_summary_with_only_the_parent_id_is_not_attached_to_an_array_task():
+    from xdmod_mcp.jobs import attach
+
+    job = _array_job("12345[7]")
+    attach([job], [_summary("12345")])
+    assert job.performance_state == "none" and job.performance is None

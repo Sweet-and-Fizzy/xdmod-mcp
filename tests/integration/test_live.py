@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from helpers import call
+from helpers import call, call_raw
 from xdmod_mcp.identity import FixedIdentity, NoIdentity
 
 pytestmark = pytest.mark.live
@@ -38,6 +38,13 @@ def test_site_usage_on_real_xdmod(live):
 
 def test_check_token_on_real_xdmod(live):
     assert live.check_token(live.usr_token()) == 0 and live.check_token("1.nope") == 1
+
+
+def test_check_token_expect_user_on_real_xdmod(live):
+    token, username, _ = live.usr_user()
+    other = next(n for n in live._usernames() if n != username)
+    assert live.check_token(token, expect_user=username) == 0
+    assert live.check_token(token, expect_user=other) == 3
 
 
 def _job_count(text: str) -> float:
@@ -89,3 +96,59 @@ def test_my_usage_with_a_usr_token_is_narrower_than_the_site(live):
     site = call(server, "site_usage", realm="Jobs", statistic="job_count", group_by="none",
                 start=CI_START, end=CI_END, filters={"resource": "robertson"})
     assert 0 < _job_count(mine) < _job_count(site), (mine, site)
+
+
+# -- job performance, on the demo data: made-up jobs of jesse on hpc ----------------
+
+def test_describe_says_job_performance_is_available_on_real_xdmod(live):
+    text = call(live.demo_server(), "describe_xdmod")
+    assert "Job performance data: available" in text, text
+
+
+def test_find_my_job_gives_the_performance_summary_on_real_xdmod(live):
+    result = call_raw(live.demo_server(), "find_my_job", cluster="hpc", job_id="4300019")
+    assert not result.is_error, result.content[0].text
+    job = result.structured_content["job"]
+    assert job["performance_state"] == "summarized"
+    assert 0.15 <= job["performance"]["peak_memory_of_node"] <= 0.25, job["performance"]
+    assert "of the node's memory" in result.content[0].text
+
+
+def test_my_usage_cpu_idle_on_real_xdmod(live):
+    text = call(live.demo_server(), "my_usage", realm="SUPREMM", statistic="cpu_idle", group_by="none",
+                start="2026-11-01", end="2026-11-30", clusters=["hpc"])
+    rows = re.findall(r"^  hpc: cpu_idle: ([\d.,]+)", text, re.M)
+    assert len(rows) == 1 and float(rows[0].replace(",", "")) > 0, text
+
+
+def _jobs_ids(rows):
+    from xdmod_mcp.jobs import normalize_job_id
+
+    return {normalize_job_id(str(row["Local Job Id"])) for row in rows}
+
+
+def test_every_performance_summary_belongs_to_a_job_of_the_signed_in_user_on_real_xdmod(live):
+    from datetime import date
+
+    from xdmod_mcp.jobs import REQUEST_FIELDS
+    from xdmod_mcp.performance import summaries
+    from xdmod_mcp.resources import Resources, user_filters
+
+    site, client, cache = live.demo_parts()
+    first, last = date(2026, 11, 1), date(2026, 11, 30)
+    resource_id = Resources(site, client).resource_id("hpc")
+    job_rows, _ = client.raw("Jobs", first, last, user_filters("jesse", resource_id), REQUEST_FIELDS, site.max_raw_rows)
+    owned = _jobs_ids(job_rows)
+    assert owned, "jesse has jobs on hpc in the demo window"
+
+    perf_rows, capped = summaries(client, "jesse", resource_id, first, last, site.max_raw_rows)
+    assert perf_rows and not capped
+    assert _jobs_ids(perf_rows) <= owned, "a summary came back for a job that is not in jesse's own Jobs rows"
+
+    server = live.demo_server()
+    recent = call_raw(server, "my_recent_jobs", cluster="hpc", days=60)
+    assert not recent.is_error, recent.content[0].text
+    attached = [j for j in recent.structured_content["jobs"] if j["performance_state"] == "summarized"]
+    assert attached
+    from xdmod_mcp.jobs import normalize_job_id
+    assert {normalize_job_id(j["job_id"]) for j in attached} <= owned

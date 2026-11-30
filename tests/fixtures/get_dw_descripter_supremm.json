@@ -1,0 +1,687 @@
+{
+ "totalCount": 1,
+ "data": [
+  {
+   "realms": {
+    "Jobs": {
+     "metrics": {
+      "avg_cpu_hours": {
+       "text": "CPU Hours: Per Job",
+       "info": "The average CPU hours (number of CPU cores x wall time hours) per Screwdriver job.<br/>For each job, the CPU usage is aggregated. For example, if a job used 1000 CPUs for one minute, it would be aggregated as 1000 CPU minutes or 16.67 CPU hours.",
+       "std_err": true,
+       "hidden_groupbys": []
+      },
+      "total_cpu_hours": {
+       "text": "CPU Hours: Total",
+       "info": "The total CPU hours (number of CPU cores x wall time hours) used by Screwdriver jobs.<br/>For each job, the CPU usage is aggregated. For example, if a job used 1000 CPUs for one minute, it would be aggregated as 1000 CPU minutes or 16.67 CPU hours.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_gpus": {
+       "text": "GPU Count: Per Job",
+       "info": "The average job size per Screwdriver job.<br><i>Job Size: </i>The number of GPUs used by a (parallel) job.",
+       "std_err": true,
+       "hidden_groupbys": []
+      },
+      "avg_gpu_hours": {
+       "text": "GPU Hours: Per Job",
+       "info": "The average GPU hours (number of GPU cores x wall time hours) per Screwdriver job.<br/>For each job, the GPU usage is aggregated. For example, if a job used 1000 GPUs for one minute, it would be aggregated as 1000 GPU minutes or 16.67 GPU hours.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "total_gpu_hours": {
+       "text": "GPU Hours: Total",
+       "info": "The total GPU hours (number of GPUs x wall time hours) used by Screwdriver jobs.<br/>For each job, the GPU usage is aggregated. For example, if a job used 1000 GPUs for one minute, it would be aggregated as 1000 GPU minutes or 16.67 GPU hours.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "max_processors": {
+       "text": "Job Size: Max (Core Count)",
+       "info": "The maximum size Screwdriver job in number of cores.<br/><i>Job Size: </i>The total number of processor cores used by a (parallel) job.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "min_processors": {
+       "text": "Job Size: Min (Core Count)",
+       "info": "The minimum size Screwdriver job in number of cores.<br/><i>Job Size: </i>The total number of processor cores used by a (parallel) job.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "normalized_avg_processors": {
+       "text": "Job Size: Normalized (% of Total Cores)",
+       "info": "The percentage average size Screwdriver job divided by the total number of cores in the resource where the job ran. The job normalization calculation assumes that the resource size is constant. This statistic should not be used with a time range where the resource size changes, because the statistic will be incorrect.<br><i>Normalized Job Size: </i>The ratio of the total number of processor cores used by a (parallel) job over the total number of cores on the resource.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_processors": {
+       "text": "Job Size: Per Job (Core Count)",
+       "info": "The average job size per Screwdriver job.<br><i>Job Size: </i>The number of processor cores used by a (parallel) job.",
+       "std_err": true,
+       "hidden_groupbys": []
+      },
+      "avg_job_size_weighted_by_cpu_hours": {
+       "text": "Job Size: Weighted By CPU Hours (Core Count)",
+       "info": "The average Screwdriver job size weighted by CPU Hours. Defined as <br><i>Average Job Size Weighted By CPU Hours: </i> sum(i = 0 to n){ job i core count * job i cpu hours}/sum(i =  0 to n){job i cpu hours}",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_job_size_weighted_by_gpu_hours": {
+       "text": "Job Size: Weighted By GPU Hours (GPU Count)",
+       "info": "The average Screwdriver job size weighted by GPU Hours. Defined as <br><i>Average Job Size Weighted By GPU Hours: </i> sum(i = 0 to n){ job i core count * job i gpu hours}/sum(i =  0 to n){job i gpu hours}",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_node_hours": {
+       "text": "Node Hours: Per Job",
+       "info": "The average node hours (number of nodes x wall time hours) per Screwdriver job.",
+       "std_err": true,
+       "hidden_groupbys": []
+      },
+      "total_node_hours": {
+       "text": "Node Hours: Total",
+       "info": "The total node hours (number of nodes x wall time hours) used by Screwdriver jobs.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "job_count": {
+       "text": "Number of Jobs Ended",
+       "info": "The total number of Screwdriver jobs that ended within the selected duration.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "running_job_count": {
+       "text": "Number of Jobs Running",
+       "info": "The total number of Screwdriver jobs that are running.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "started_job_count": {
+       "text": "Number of Jobs Started",
+       "info": "The total number of Screwdriver jobs that started executing within the selected duration.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "submitted_job_count": {
+       "text": "Number of Jobs Submitted",
+       "info": "The total number of Screwdriver jobs that submitted/queued within the selected duration.<i>",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "active_pi_count": {
+       "text": "Number of PIs: Active",
+       "info": "The total number of PIs that used Screwdriver resources.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "active_resource_count": {
+       "text": "Number of Resources: Active",
+       "info": "The total number of active Screwdriver resources.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "active_person_count": {
+       "text": "Number of Users: Active",
+       "info": "The total number of users that used Screwdriver resources.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "utilization": {
+       "text": "Screwdriver CPU Utilization (%)",
+       "info": "The percentage of core time that a resource has been running jobs.<br/><i> Screwdriver CPU Utilization:</i> The ratio of the total CPU hours consumed by jobs over a given time period divided by the maximum CPU hours that the system could deliver (based on the number of cores present on the resource and the percent of the resource allocated through Screwdriver). This value does not take into account downtimes or outages. It is just calculated based on the number of cores in the resource specifications.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "expansion_factor": {
+       "text": "User Expansion Factor",
+       "info": "The average job size per Screwdriver job.<br><i>Job Size: </i>The number of processor cores used by a (parallel) job.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_waitduration_hours": {
+       "text": "Wait Hours: Per Job",
+       "info": "The average time, in hours, a Screwdriver job waits before execution on the designated resource.<br/><i>Wait Time: </i>Wait time is defined as the linear time between submission of a job by a user until it begins to execute.",
+       "std_err": true,
+       "hidden_groupbys": []
+      },
+      "total_waitduration_hours": {
+       "text": "Wait Hours: Total",
+       "info": "The total time, in hours, Screwdriver jobs waited before execution on their designated resource.<br/><i>Wait Time: </i>Wait time is defined as the linear time between submission of a job by a user until it begins to execute.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_wallduration_hours": {
+       "text": "Wall Hours: Per Job",
+       "info": "The average time, in hours, a job takes to execute.<br/>In timeseries view mode, the statistic shows the average wall time per job per time period. In aggregate view mode the statistic only includes the job wall hours between the defined time range. The wall hours outside the time range are not included in the calculation.<br /> <i>Wall Time:</i> Wall time is defined as the linear time between start and end time of execution for a particular job.",
+       "std_err": true,
+       "hidden_groupbys": []
+      },
+      "total_wallduration_hours": {
+       "text": "Wall Hours: Total",
+       "info": "The total time, in hours, Screwdriver jobs took to execute.<br/><i>Wall Time:</i> Wall time is defined as the linear time between start and end time of execution for a particular job.",
+       "std_err": false,
+       "hidden_groupbys": []
+      }
+     },
+     "dimensions": {
+      "none": {
+       "text": "None",
+       "info": "Summarizes Jobs data reported to the Screwdriver database."
+      },
+      "nsfdirectorate": {
+       "text": "Decanal Unit",
+       "info": "Decanal Unit"
+      },
+      "parentscience": {
+       "text": "Department",
+       "info": "Department"
+      },
+      "gpucount": {
+       "text": "GPU Count",
+       "info": "A categorization of jobs into discrete groups based on the number of GPUs used by each job."
+      },
+      "jobsize": {
+       "text": "Job Size",
+       "info": "A categorization of jobs into discrete groups based on the number of cores used by each job."
+      },
+      "jobwaittime": {
+       "text": "Job Wait Time",
+       "info": "A categorization of jobs into discrete groups based on the total linear time each job waited."
+      },
+      "jobwalltime": {
+       "text": "Job Wall Time",
+       "info": "A categorization of jobs into discrete groups based on the total linear time each job took to execute."
+      },
+      "nodecount": {
+       "text": "Node Count",
+       "info": "A categorization of jobs into discrete groups based on node count."
+      },
+      "pi": {
+       "text": "PI",
+       "info": "The principal investigator of a project."
+      },
+      "fieldofscience": {
+       "text": "PI Group",
+       "info": "PI Group"
+      },
+      "qos": {
+       "text": "QOS",
+       "info": "The quality of service of the job"
+      },
+      "queue": {
+       "text": "Queue",
+       "info": "Queue pertains to the low level job queues on each resource."
+      },
+      "resource": {
+       "text": "Resource",
+       "info": "A resource is a remote computer that can run jobs."
+      },
+      "resource_type": {
+       "text": "Resource Type",
+       "info": "A categorization of resources into by their general capabilities."
+      },
+      "username": {
+       "text": "System Username",
+       "info": "The specific system username of the users who ran jobs."
+      },
+      "person": {
+       "text": "User",
+       "info": "A person who is on a PIs allocation, hence able to run jobs on resources."
+      }
+     },
+     "text": "Jobs",
+     "category": "Jobs"
+    },
+    "SUPREMM": {
+     "metrics": {
+      "avg_percent_cpu_idle": {
+       "text": "Avg CPU %: Idle: weighted by core-hour",
+       "info": "The average CPU idle % weighted by core hours, over all jobs that were executing.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_percent_cpu_system": {
+       "text": "Avg CPU %: System: weighted by core-hour",
+       "info": "The average CPU system % weighted by core hours, over all jobs that were executing.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_percent_cpu_user": {
+       "text": "Avg CPU %: User: weighted by core-hour",
+       "info": "The average CPU user % weighted by core hours, over all jobs that were executing.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_percent_gpu_active": {
+       "text": "Avg GPU active: weighted by gpu-hour (GPU %)",
+       "info": "The average GPU usage % weighted by gpu hours, over all jobs that were executing.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_percent_gpu0_nv_utilization": {
+       "text": "Avg GPU0 usage: weighted by node-hour (GPU %)",
+       "info": "The average GPU0 usage % weighted by node hours, over all jobs that were executing.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_netdir_home_write": {
+       "text": "Avg: /home write rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes written per second per node for the filesystem mounted on mount point /home",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_netdir_projects_write": {
+       "text": "Avg: /projects write rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes written per second per node for the filesystem mounted on mount point /projects",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_netdir_util_write": {
+       "text": "Avg: /util write rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes written per second per node for the filesystem mounted on mount point /util",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_cpiref_per_core": {
+       "text": "Avg: CPI: Per Core weighted by core-hour",
+       "info": "The average ratio of clock ticks to instructions per core weighted by core-hour. The CPI is calculated using the reference processor clock.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_cpldref_per_core": {
+       "text": "Avg: CPLD: Per Core weighted by core-hour",
+       "info": "The average ratio of clock ticks to L1D cache loads per core weighted by core-hour. The CPLD is calculated using the reference processor clock.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_cpuusercv_per_core": {
+       "text": "Avg: CPU User CV: weighted by core-hour",
+       "info": "The average CPU user coefficient of variation weighted by core-hour. The coefficient of variation is defined as the ratio of the standard deviation to the mean",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_cpuuserimb_per_core": {
+       "text": "Avg: CPU User Imbalance: weighted by core-hour (%)",
+       "info": "The average normalized CPU user imbalance weighted by core-hour. Imbalance is defined as 100*(max-min)/max, where max is value of the CPU user for the CPU with the largest CPU user.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_flops_per_core": {
+       "text": "Avg: FLOPS: Per Core weighted by core-hour (ops/s)",
+       "info": "The average number of floating point operations per second per core over all jobs that ran in the selected time period.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_homogeneity": {
+       "text": "Avg: Homogeneity: weighted by node-hour (%)",
+       "info": "The average homogeneity value weighted by node hour. The homogeneity is a measure of how uniform the L1D load rate is over the lifetime of a job. Jobs with low homogeneity value (near 0) should be investigated to check if an error has caused data processing to stop prematurely.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_ib_rx_bytes": {
+       "text": "Avg: InfiniBand rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes received per second per node over the data interconnect. This value only includes the inter-node data transfers and does not count any other data over the interconnect (for example parallel filesystem data).",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_max_memory_per_core": {
+       "text": "Avg: Max Memory: weighted by core-hour (%)",
+       "info": "The average job max memory usage percentage weighted by core-hour. Max Memory usage is defined as memory used / total available for the largest memory usage measured during the execution of the job.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_mem_bw_per_core": {
+       "text": "Avg: Memory Bandwidth: Per Core weighted by core-hour (bytes/s)",
+       "info": "The average main-memory transfer rate per core weighted by core-hour.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_memory_per_core": {
+       "text": "Avg: Memory: Per Core weighted by core-hour (bytes)",
+       "info": "The average memory used per core for all selected jobs that ran in the selected time period",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_total_memory_per_core": {
+       "text": "Avg: Total Memory: Per Core weighted by core-hour (bytes)",
+       "info": "The average total memory used (including kernel and disk cache) per core for all selected jobs that ran in the selected time period",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_block_sda_rd_ios": {
+       "text": "Avg: block sda read ops rate: Per Node weighted by node-hour (ops/s)",
+       "info": "Average number of read operations per second per node for the local hard disk device sda.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_block_sda_rd_bytes": {
+       "text": "Avg: block sda read rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes read per second per node from the local hard disk device sda.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_block_sda_wr_ios": {
+       "text": "Avg: block sda write ops rate: Per Node weighted by node-hour (ops/s)",
+       "info": "Average number of write operations per second per node for the local hard disk device sda.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_block_sda_wr_bytes": {
+       "text": "Avg: block sda write rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes written per second per node to the local hard disk device sda.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_net_eth0_rx": {
+       "text": "Avg: eth0 receive rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes received per second per node for network device eth0",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_net_eth0_tx": {
+       "text": "Avg: eth0 transmit rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes transmitted per second per node for network device eth0.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_netdrv_gpfs_rx": {
+       "text": "Avg: gpfs receive rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes received per second per node from the gpfs filesystem.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_netdrv_gpfs_tx": {
+       "text": "Avg: gpfs transmit rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes transmitted per second per node to the gpfs filesystem.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_net_ib0_rx": {
+       "text": "Avg: ib0 receive rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes received per second per node for network device ib0",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_net_ib0_tx": {
+       "text": "Avg: ib0 transmit rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes transmitted per second per node for network device ib0.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_netdrv_isilon_rx": {
+       "text": "Avg: isilon receive rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes received per second per node from the isilon filesystem.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_netdrv_isilon_tx": {
+       "text": "Avg: isilon transmit rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes transmitted per second per node to the isilon filesystem.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_netdrv_panasas_rx": {
+       "text": "Avg: panasas receive rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes received per second per node from the panasas filesystem.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "avg_netdrv_panasas_tx": {
+       "text": "Avg: panasas transmit rate: Per Node weighted by node-hour (bytes/s)",
+       "info": "Average number of bytes transmitted per second per node to the panasas filesystem.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "cpu_time_idle": {
+       "text": "CPU Hours: Idle: Total",
+       "info": "The idle CPU hours for all jobs that were executing during the time period.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "cpu_time_system": {
+       "text": "CPU Hours: System: Total",
+       "info": "The system CPU hours for all jobs that were executing during the time period.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "wall_time": {
+       "text": "CPU Hours: Total",
+       "info": "The total core time, in hours.<br/><i>Core Time:</i> defined as the time between start and end time of execution for a particular job times the number of allocated cores.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "cpu_time_user": {
+       "text": "CPU Hours: User: Total",
+       "info": "The user CPU hours for all jobs that were executing during the time period.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "gpu_time_active": {
+       "text": "GPU Hours Active: Total",
+       "info": "The amount of time that the allocated GPU devices were active for jobs that were running during the time period. The time active is calculated by multiplying the average utilization reported by the GPU device(s) by the amount of GPU time that was allocated for the job.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "gpu_time": {
+       "text": "GPU Hours: Total",
+       "info": "The total GPU time in hours for all jobs that were executing during the time period. The GPU time is calculated as the number of allocated GPU devices multiplied by the wall time of the job.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "gpu0_nv_utilization": {
+       "text": "GPU0 Hours: Total (GPU Hour)",
+       "info": "The total GPU hours for all jobs that were executing during the time period.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "job_count": {
+       "text": "Number of Jobs Ended",
+       "info": "The total number of jobs that ended within the selected duration.<br/><i>Job: </i>A scheduled process for a computer resource in a batch processing environment.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "running_job_count": {
+       "text": "Number of Jobs Running",
+       "info": "The total number of running jobs.<br/><i>Job: </i>A scheduled process for a computer resource in a batch processing environment",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "started_job_count": {
+       "text": "Number of Jobs Started",
+       "info": "The total number of jobs that started executing within the selected duration.<br/><i>Job: </i>A scheduled process for a computer resource in a batch processing environment.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "submitted_job_count": {
+       "text": "Number of Jobs Submitted",
+       "info": "The total number of jobs that were submitted/queued within the selected duration.<br/><i>Job: </i>A scheduled process for a computer resource in a batch processing environment.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "short_job_count": {
+       "text": "Number of Short Jobs Ended (Number of Jobs)",
+       "info": "The total number of jobs that ended within the selected duration and had a wall clock time of less than 30 seconds.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "wait_time_per_job": {
+       "text": "Wait Hours: Per Job",
+       "info": "The average time, in hours, a job waits before execution on the designated resource.<br/><i>Wait Time: </i>Wait time is defined as the linear time between submission of a job by a user until it begins to execute.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "wait_time": {
+       "text": "Wait Hours: Total",
+       "info": "The total time, in hours, jobs waited before execution on their designated resource.<br/><i>Wait Time: </i>Wait time is defined as the linear time between submission of a job by a user until it begins to execute.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "wall_time_per_job": {
+       "text": "Wall Hours: Per Job",
+       "info": "The average time, in hours, a job takes to execute.<br/><i>Wall Time:</i> Wall time is defined as the linear time between start and end time of execution for a particular job.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "requested_wall_time_per_job": {
+       "text": "Wall Hours: Requested: Per Job",
+       "info": "The average time, in hours, a job requested for execution.<br/><i>Requested Wall Time:</i> Requested wall time is defined as the user requested linear time between start and end time for execution of a particular job.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "requested_wall_time": {
+       "text": "Wall Hours: Requested: Total",
+       "info": "The total time, in hours, jobs requested for execution.<br/><i>Requested Wall Time:</i> Requested wall time is defined as the user requested linear time between start and end time for execution of a particular job.",
+       "std_err": false,
+       "hidden_groupbys": []
+      },
+      "wall_time_accuracy": {
+       "text": "Wall Time Accuracy (%)",
+       "info": "The ratio of total job wall time to total requested wall time during the time period. The wall time and requested wall time contribution outside of the time period are not included in the calculation. The requested wall time is defined as the user requested linear time between start and end time for execution of a particular job.",
+       "std_err": false,
+       "hidden_groupbys": []
+      }
+     },
+     "dimensions": {
+      "none": {
+       "text": "None",
+       "info": "Summarizes job performance data obtained via the SUPReMM project. These data are obtained from performance monitoring software running on each HPC resource. For most resources this data is generated for both XSEDE and non-XSEDE jobs. Non-XSEDE jobs can be filtered using a filter on the \"Grant Type\"."
+      },
+      "application": {
+       "text": "Application",
+       "info": "The classification of the job as a common scientific application."
+      },
+      "cpi": {
+       "text": "CPI Value",
+       "info": "The number of cpu clock ticks per instruction on average per core."
+      },
+      "cpucv": {
+       "text": "CPU User CV",
+       "info": "Coefficient of variation for the CPU user for all cores that were assigned to the job."
+      },
+      "cpuuser": {
+       "text": "CPU User Value",
+       "info": "The ratio of user cpu time to total cpu time for the cores that the job was assigned."
+      },
+      "catastrophe_bucket_id": {
+       "text": "Catastrophe Rank",
+       "info": "indicator L1D cache load drop off (smaller is worse)"
+      },
+      "datasource": {
+       "text": "Datasource",
+       "info": "The software used to collect the performance data."
+      },
+      "nsfdirectorate": {
+       "text": "Decanal Unit",
+       "info": "Decanal Unit"
+      },
+      "parentscience": {
+       "text": "Department",
+       "info": "Department"
+      },
+      "exit_status": {
+       "text": "Exit Status",
+       "info": "A categorization of jobs into discrete groups based on the exit status of each job reported by the resource manager."
+      },
+      "gpu_usage_bucketid": {
+       "text": "GPU Active Value",
+       "info": "Average % utilization of the GPUs assigned to the job."
+      },
+      "gpucount": {
+       "text": "GPU Count",
+       "info": "A categorization of jobs into discrete groups based on the number of GPUs used by each job."
+      },
+      "gpu0_nv_utilization_bucketid": {
+       "text": "GPU0 Usage Value",
+       "info": "average % utilization of the gpu"
+      },
+      "granted_pe": {
+       "text": "Granted Processing Element",
+       "info": "How many cores within one node."
+      },
+      "homogeneity_bucket_id": {
+       "text": "Homogeneity Rank",
+       "info": "The homogeneity is a measure of the how uniform the L1D load rate is over the lifetime of a job. Jobs with low homogeneity value (near 0) should be investigated to check if an error has caused data processing to stop prematurely."
+      },
+      "ibrxbyterate_bucket_id": {
+       "text": "InfiniBand Receive rate",
+       "info": "number of bytes received per node over the data interconnect"
+      },
+      "jobsize": {
+       "text": "Job Size",
+       "info": "A categorization of jobs into discrete groups based on the number of cores used by each job."
+      },
+      "jobwalltime": {
+       "text": "Job Wall Time",
+       "info": "A categorization of jobs into discrete groups based on the total linear time each job took to execute."
+      },
+      "nodecount": {
+       "text": "Node Count",
+       "info": "A categorization of jobs into discrete groups based on node count."
+      },
+      "pi": {
+       "text": "PI",
+       "info": "The principal investigator of a project."
+      },
+      "fieldofscience": {
+       "text": "PI Group",
+       "info": "PI Group"
+      },
+      "pi_institution": {
+       "text": "PI Institution",
+       "info": "Organizations that have PIs with allocations."
+      },
+      "max_mem": {
+       "text": "Peak Memory Usage (%)",
+       "info": "Maximum ratio of memory used to total memory available for the compute node with the highest peak memory usage"
+      },
+      "queue": {
+       "text": "Queue",
+       "info": "Queue pertains to the low level job queues on each resource."
+      },
+      "resource": {
+       "text": "Resource",
+       "info": "A resource is a remote computer that can run jobs."
+      },
+      "provider": {
+       "text": "Service Provider",
+       "info": "A service provider is an institution that hosts resources."
+      },
+      "shared": {
+       "text": "Share Mode",
+       "info": "A categorization of jobs into discrete groups based on whether the job shared nodes."
+      },
+      "username": {
+       "text": "System Username",
+       "info": "The specific system username of the users who ran jobs."
+      },
+      "person": {
+       "text": "User",
+       "info": "A person who is on a PIs allocation, hence able to run jobs on resources."
+      },
+      "institution": {
+       "text": "User Institution",
+       "info": "Organizations that have users with allocations."
+      },
+      "wall_time_accuracy_bucketid": {
+       "text": "Wall Time Accuracy Value",
+       "info": "The wall-clock duration of the job."
+      },
+      "netdrv_gpfs_rx_bucket_id": {
+       "text": "gpfs bytes received",
+       "info": "total number of bytes received per node from the gpfs filesystem."
+      },
+      "netdrv_isilon_rx_bucket_id": {
+       "text": "isilon bytes received",
+       "info": "total number of bytes received per node from the isilon filesystem."
+      },
+      "netdrv_panasas_rx_bucket_id": {
+       "text": "panasas bytes received",
+       "info": "total number of bytes received per node from the panasas filesystem."
+      }
+     },
+     "text": "SUPREMM",
+     "category": "SUPREMM"
+    }
+   }
+  }
+ ]
+}
