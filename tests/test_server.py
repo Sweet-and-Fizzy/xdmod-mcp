@@ -346,6 +346,12 @@ def test_an_answer_without_a_chart_has_no_chart_line(demo):
     assert CHART_SHOWN not in r.content[0].text
 
 
+def test_no_description_claims_the_tools_lack_job_performance_data():
+    from xdmod_mcp import server as s
+    for text in (s.DESCRIBE_XDMOD, s.SITE_USAGE, s.FIND_MY_JOB, s.MY_RECENT_JOBS, s.MY_USAGE):
+        assert "don't give job performance data" not in text, text
+
+
 def test_job_tool_descriptions_give_performance_and_name_the_limit_as_the_tools():
     from xdmod_mcp import server as s
     for text in (s.DESCRIBE_XDMOD, s.SITE_USAGE, s.FIND_MY_JOB, s.MY_RECENT_JOBS, s.MY_USAGE):
@@ -353,7 +359,8 @@ def test_job_tool_descriptions_give_performance_and_name_the_limit_as_the_tools(
         if text in (s.SITE_USAGE, s.MY_USAGE):
             assert "SUPREMM realm, give a role from describe_xdmod's performance list" in text, text
         elif text == s.DESCRIBE_XDMOD:
-            assert "These tools don't give job performance data" in text, text
+            assert "find_my_job and my_recent_jobs give each job's performance summary" in text, text
+            assert "a limit of these tools, not of XDMoD" in text, text
         else:
             assert "These tools don't give job performance data" not in text, text
             assert "performance summary" in text and "share of the node's memory" in text, text
@@ -405,3 +412,9 @@ def test_recent_jobs_concise_line_gives_gpu_use(demo_supremm):
     text = call(demo_supremm.server(), "my_recent_jobs", cluster="hpc", days=7)
     line = next(l for l in text.splitlines() if l.startswith("4300072"))
     assert "GPU 0%" in line
+
+
+def test_the_concise_recent_jobs_line_names_the_memory(demo_supremm):
+    text = call(demo_supremm.server(), "my_recent_jobs", cluster="hpc", days=7)
+    line = next(l for l in text.splitlines() if l.startswith("4300019"))
+    assert "peak memory 19% of the node's memory" in line

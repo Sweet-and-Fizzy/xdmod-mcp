@@ -329,7 +329,7 @@ def _job_summary_performance(job: Job) -> str | None:
     p = job.performance
     if p is None:
         return "no performance summary"
-    peak = "not recorded" if p.peak_memory_of_node is None else f"{_percent(p.peak_memory_of_node)} of the node's"
+    peak = "not recorded" if p.peak_memory_of_node is None else f"{_percent(p.peak_memory_of_node)} of the node's memory"
     return (f"CPU {_percent(p.cpu_user)} busy, peak memory {peak}"
             + ("" if p.gpu_utilization is None else f", GPU {_percent(p.gpu_utilization)}"))
 
@@ -495,7 +495,8 @@ DESCRIBE_XDMOD = (
     "may not be loaded yet. "
     "It does not return usage numbers or individual jobs: use site_usage, my_usage or my_recent_jobs for those. "
     "It also says whether the per-user tools are available, which they are only when the site connected a token. "
-    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
+    "Where the site has job performance data, find_my_job and my_recent_jobs give each job's performance summary; "
+    "performance over time, such as memory use through a run, is a limit of these tools, not of XDMoD. "
     "response_format detailed adds each statistic's description and the full result as JSON in a second text part."
 )
 
