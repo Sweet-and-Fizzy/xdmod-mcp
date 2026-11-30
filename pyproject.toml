@@ -12,7 +12,7 @@ license = { file = "LICENSE" }
 dependencies = ["httpx", "mcp>=2.3,<3"]
 
 [project.optional-dependencies]
-test = ["jsonschema", "pytest", "requests"]
+test = ["jsonschema", "pytest", "pyyaml", "requests"]
 eval = ["pyyaml", "requests"]
 
 [project.scripts]
