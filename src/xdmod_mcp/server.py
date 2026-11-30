@@ -33,7 +33,7 @@ from mcp.server.mcpserver.tools import Tool
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BeforeValidator, ConfigDict, Field, ValidationError
 
-from xdmod_mcp import __version__, answers
+from xdmod_mcp import __version__, answers, charts
 from xdmod_mcp.answers import Freshness, Job, RecentJobs, Usage, UsageRow
 from xdmod_mcp.cache import DiskCache
 from xdmod_mcp.catalog import Catalog, freshness, load_catalog
@@ -457,7 +457,16 @@ CHART_ADVICE = ("When the answer comes with a chart, the user sees it with a tab
                 "and any gaps in the data, rather than repeating the values. ")
 
 
-def _usage_texts(usage: Usage, heading: str) -> tuple[str, str]:
+def _period_label(period: str, start: str) -> str:
+    """A row's period as the model reads it: a bare date under "by week" was read as the week's end."""
+    if period == "week":
+        return f"week of {start}"
+    if period == "month":
+        return f"month of {start[:7]}"
+    return start
+
+
+def _usage_texts(usage: Usage, heading: str, period: str) -> tuple[str, str]:
     def render(detailed: bool) -> str:
         # Said beside the data, where a model follows it more reliably than in the system prompt.
         # The values stay below, for follow-up questions.
@@ -474,7 +483,7 @@ def _usage_texts(usage: Usage, heading: str) -> tuple[str, str]:
             lines += about
         for row in usage.rows:
             if row.period:
-                lines.append(f"    {row.period}: {_number(row.value)}")
+                lines.append(f"    {_period_label(period, row.period)}: {_number(row.value)}")
             elif detailed:
                 lines.append(f"  {row.label}: {usage.statistic}: {_number(row.value)} "
                              f"(cluster: {row.cluster}; group: {row.group})")
@@ -490,8 +499,20 @@ def _usage_texts(usage: Usage, heading: str) -> tuple[str, str]:
 
 
 def _usage_heading(answer: UsageAnswer, what: str, period: str, first: date, last: date) -> str:
-    by = "" if period == "total" else f", by {period}"
-    return f"{what}{by}, {answer.start or first} to {answer.end or last}"
+    by = {"total": "", "week": ", by week (each week starts on the Monday given)"}.get(period, f", by {period}")
+    end = answer.end or last
+    return f"{what}{by}, {answer.start or first} to {end}{_partial_last(period, end)}"
+
+
+def _partial_last(period: str, end: date) -> str:
+    """Said when the last week or month is cut short at today, so its row is not read as a whole one."""
+    unit = {"week": "Week", "month": "Month"}.get(period)
+    if unit is None:
+        return ""
+    start = charts.period_start(unit, end.isoformat())
+    if charts.period_end(unit, start) <= end.isoformat():
+        return ""
+    return f"; the {_period_label(period, start)} runs only through {end.isoformat()}"
 
 
 def _stated(catalog: Catalog, realm: str, statistic: str, sid: str) -> str:
@@ -770,7 +791,7 @@ def build_server(
             sid = resolve_statistic(catalog, realm, statistic)
             usage = _usage(answer, statistic, group_by, resource_names(), "a filter, a shorter period or a different group-by", sid)
             heading = _usage_heading(answer, f"{_stated(catalog, realm, statistic, sid)} by {group_by}", period, first, last) + ", across the site:"
-            return _result(usage, *_usage_texts(usage, heading), response_format)
+            return _result(usage, *_usage_texts(usage, heading, period), response_format)
 
         return await _in_thread(ctx, work)
 
@@ -887,7 +908,7 @@ def build_server(
                 sid = resolve_statistic(catalog, realm, statistic)
                 usage = _usage(answer, statistic, group_by, resource_names(), "fewer clusters, a shorter period or a different group-by", sid)
                 heading = _usage_heading(answer, f"Your {_stated(catalog, realm, statistic, sid)} by {group_by}", period, first, last) + ":"
-                return _result(usage, *_usage_texts(usage, heading), response_format)
+                return _result(usage, *_usage_texts(usage, heading, period), response_format)
 
             return await _in_thread(ctx, work)
 
