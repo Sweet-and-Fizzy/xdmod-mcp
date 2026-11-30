@@ -350,7 +350,10 @@ def test_tool_descriptions_say_the_tools_lack_performance_data_not_xdmod():
     from xdmod_mcp import server as s
     for text in (s.DESCRIBE_XDMOD, s.SITE_USAGE, s.FIND_MY_JOB, s.MY_RECENT_JOBS, s.MY_USAGE):
         assert "This version" not in text and "this version" not in text, text
-        assert "These tools don't give job performance data" in text, text
+        if text in (s.SITE_USAGE, s.MY_USAGE):
+            assert "SUPREMM realm, give a role from describe_xdmod's performance list" in text, text
+        else:
+            assert "These tools don't give job performance data" in text, text
 
 
 def test_describe_reports_job_performance_when_the_site_has_it(server_env):

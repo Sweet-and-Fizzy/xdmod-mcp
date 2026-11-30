@@ -458,7 +458,9 @@ SITE_USAGE = (
     "Answers a site-wide usage question from XDMoD's public view, such as total CPU hours by queue in a month. "
     "Use it for how the whole site is used; use my_usage instead for your own totals. "
     "It never returns another user's individual jobs. "
-    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
+    "For job performance statistics (CPU idle, peak memory, GPU use) in the SUPREMM realm, give a role from describe_xdmod's "
+    "performance list as `statistic`; XDMoD shows them only for the jobs your XDMoD account may see, which for most "
+    "people is their own jobs. These tools don't give per-job detail over time. "
     "`realm` is the kind of data (for example Jobs), `statistic` is the measure to report (for example job_count "
     "or total_cpu_hours), and `group_by` is how to split the result (for example resource or queue; "
     "none means no split, when describe_xdmod lists it). XDMoD calls a cluster or partition a resource. "
@@ -517,7 +519,9 @@ MY_USAGE = (
     "at this site. "
     "It only answers about the signed-in user, never other users, and data from the last day or so may not "
     "be loaded yet. "
-    "These tools don't give job performance data such as CPU efficiency or memory use over time. "
+    "For job performance statistics (CPU idle, peak memory, GPU use) in the SUPREMM realm, give a role from describe_xdmod's "
+    "performance list as `statistic`; the answer covers your own jobs on each cluster. "
+    "These tools don't give per-job detail over time. "
     "`period` is total (the default), or day, week or month to add each row's value in every period; by "
     f"period, only the top {MAX_SERIES} rows of each cluster by their value over the range are given, and the answer says "
     "how many more were left out. Weeks start Monday and are offered only for totals, not averages. "
@@ -562,7 +566,9 @@ def build_server(
         description="A cluster name from describe_xdmod.", examples=[cluster_example], json_schema_extra=cluster_enum,
     )]
     Realm = Annotated[str, Field(description="A realm ID from describe_xdmod.", examples=["Jobs"])]
-    Statistic = Annotated[str, Field(description="A statistic ID from describe_xdmod for the realm.",
+    Statistic = Annotated[str, Field(description="A statistic ID from describe_xdmod for the realm. For the SUPREMM realm, a role from "
+                                     "describe_xdmod's performance list (cpu_idle, peak_memory, gpu_use, ...) "
+                                     "may be given instead of an ID.",
                                      examples=["total_cpu_hours"])]
     GroupBy = Annotated[str, Field(description="A group-by ID from describe_xdmod for the realm, or none.",
                                    examples=["resource"])]

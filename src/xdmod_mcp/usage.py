@@ -28,6 +28,7 @@ from xdmod_mcp.config import Site
 from xdmod_mcp.identity import Identity
 from xdmod_mcp.jobs import NoIdentityError
 from xdmod_mcp.names import match
+from xdmod_mcp.performance import REALM as PERFORMANCE_REALM, resolve_statistic
 from xdmod_mcp.resources import Resources, UnknownCluster, user_filters
 
 log = logging.getLogger("xdmod_mcp.usage")
@@ -37,6 +38,10 @@ MAX_USAGE_ROWS = 100
 UNITS = {"day": "Day", "week": "Week", "month": "Month"}
 # The most periods one answer lists. About thirteen months of days, five years of weeks or twenty years
 # of months: a line of 400 points still reads, and the text stays a bounded list of rows per group.
+PERFORMANCE_SCOPE_NOTE = (
+    "XDMoD shows performance statistics only for the jobs your XDMoD account may see, "
+    "which for most people is their own jobs"
+)
 MAX_PERIODS = {"day": 400, "week": 260, "month": 240}
 
 
@@ -65,7 +70,8 @@ def _unknown(kind: str, name: str, known, catalog: Catalog) -> ValueError:
 
 
 def _validate(catalog: Catalog, realm: str, statistic: str, group_by: str, start: date, end: date, today: date) -> tuple[Realm, date, str]:
-    """The realm, the end to use, and a note when the end was cut back to today."""
+    """The realm, the end to use, and a note when the end was cut back to today. A performance role
+    name is taken as the statistic ID it stands for; callers resolve it first with `resolve_statistic`."""
     if realm not in catalog.realms:
         raise _unknown("realm", realm, catalog.realms, catalog)
     r = catalog.realms[realm]
@@ -290,12 +296,14 @@ def site_usage(
     start: date, end: date, filters: dict[str, str], site: Site, today: date, cache: DiskCache,
     period: str = "total",
 ) -> UsageAnswer:
-    """Site-wide usage. Always public: `client.public` carries no token."""
+    """Site-wide usage. Public (`client.public` carries no token), except for the performance
+    realm, which XDMoD only serves to an account and scopes to the jobs that account may see."""
+    statistic = resolve_statistic(catalog, realm, statistic)
     r, end, shortened = _validate(catalog, realm, statistic, group_by, start, end, today)
     if period == "week":
         _refuse_weeks(statistic)
     _refuse_too_many_periods(period, statistic, *_days(period, start, end, today))
-    public = client.public
+    public = client if realm == PERFORMANCE_REALM else client.public
     ids: dict[str, list[str]] = {}
     filter_notes: list[str] = []
     for key, text in filters.items():
@@ -312,6 +320,8 @@ def site_usage(
     rows = _ranges(public, realm, statistic, group_by, first, last, ids, fetch_unit)
 
     notes = [shortened] if shortened else []
+    if realm == PERFORMANCE_REALM:
+        notes.append(PERFORMANCE_SCOPE_NOTE)
     resource_ids: list[str] = []
     by_name: dict[str, str] = {}
     if "resource" in ids:
@@ -387,6 +397,7 @@ def my_usage(
     username = identity.username()
     if not username:
         raise NoIdentityError(identity.reason())
+    statistic = resolve_statistic(catalog, realm, statistic)
     r, end, shortened = _validate(catalog, realm, statistic, group_by, start, end, today)
     # XDMoD skips a filter for a dimension the realm lacks, which would return everyone's
     # numbers as the user's. The built-in list has no username dimension, but it only

@@ -313,8 +313,19 @@ class DemoEnv:
         self.today = date(2026, 11, 28)
         self.cache = DiskCache(tmp_path, "demo")
         self.client = Client("https://xdmod.example", "7.s", transport=httpx.MockTransport(self.serve))
+        self.descriptor = "get_dw_descripter.json"
         self.catalog = load_catalog(self.client, self.cache)
         self.resources = Resources(self.site, self.client)
+
+    def use_supremm(self, gpu: bool = True) -> None:
+        """Serve the descriptor of an XDMoD with the SUPREMM realm; without `gpu`, minus every GPU-use statistic."""
+        from xdmod_mcp.performance import ROLES
+
+        self.descriptor = "get_dw_descripter_supremm.json"
+        self.catalog = load_catalog(self.client, DiskCache(self.tmp_path, "supremm"))
+        if not gpu:
+            for sid in ROLES["gpu_use"]:
+                self.catalog.realms["SUPREMM"].statistics.pop(sid, None)
 
     def use_queues(self, count: int) -> None:
         self.queues = [(f"q{n}", f"queue-{n:02d}", n) for n in range(1, count + 1)]
@@ -323,7 +334,7 @@ class DemoEnv:
         self.seen.append(request)
         p = request.url.params
         if p.get("operation") == "get_dw_descripter":
-            return httpx.Response(200, text=fixture("get_dw_descripter.json"))
+            return httpx.Response(200, text=fixture(self.descriptor))
         if p.get("operation") == "get_dimension":
             if p.get("dimension_id") == "jobsize":
                 return httpx.Response(200, text=fixture("get_dimension_jobsize.json"))
@@ -370,6 +381,11 @@ class DemoEnv:
             return httpx.Response(200, json={"success": True,
                                              "records": [{"jobsize": n, statistic: v} for n, v in self.buckets]})
         resource = DEMO_RESOURCES.get(p.get("resource_filter", ""), "hpc")
+        if p.get("realm") == "SUPREMM" and not timeseries:
+            if user:
+                return httpx.Response(200, text=fixture("get_data_aggregate_supremm_user.json"))
+            records = [{group_by: "cpu", statistic: "31.5"}, {group_by: "gpu", statistic: "62.25"}]
+            return httpx.Response(200, json={"success": True, "records": records})
         if statistic == "total_cpu_hours" and user and group_by == "none":
             hours = {"hpc": "120.5", "frearson": "80.25"}[resource]
             return httpx.Response(200, json={"success": True, "records": [{"none": "Screwdriver", statistic: hours}]})

@@ -495,3 +495,49 @@ def test_an_ordered_bucket_answers_rows_follow_the_chart_with_empty_buckets_as_z
     assert rows[:3] == [("1", 70), ("2", 0), ("3 - 4", 7)]
     mine = my_usage(*demo.args(clusters=["hpc"], group_by="jobsize"))
     assert [(row["cluster"], row["jobsize"]) for row in mine.rows][:2] == [("hpc", "1"), ("hpc", "2")]
+
+
+def _performance_demo(demo, gpu=True):
+    demo.use_supremm(gpu=gpu)
+    return demo
+
+
+def _sent(demo, statistic):
+    return [r for r in demo.data_requests if r.url.params["statistic"] == statistic]
+
+
+def test_my_usage_takes_a_role_name_for_a_performance_statistic(demo, caplog):
+    _performance_demo(demo)
+    my_usage(*demo.args(clusters=["hpc"], realm="SUPREMM", statistic="cpu_idle", group_by="none"))
+    params = _sent(demo, "avg_percent_cpu_idle")[0].url.params
+    assert params["statistic"] == "avg_percent_cpu_idle"
+    assert params["username_filter"] == "jesse" and params["resource_filter"] == "13"
+    assert "no denominator is known" not in caplog.text
+
+
+def test_site_usage_for_performance_uses_the_token_and_says_whose_jobs_it_covers(demo, caplog):
+    from xdmod_mcp.usage import PERFORMANCE_SCOPE_NOTE
+
+    _performance_demo(demo)
+    answer = site_usage(*demo.site_args(realm="SUPREMM", statistic="cpu_idle", group_by="queue"))
+    requests = _sent(demo, "avg_percent_cpu_idle")
+    assert requests
+    assert all(r.headers.get("Authorization", "").startswith("Bearer") for r in demo.data_requests
+               if r.url.params["realm"] == "SUPREMM")
+    assert PERFORMANCE_SCOPE_NOTE in answer.note
+    assert PERFORMANCE_SCOPE_NOTE == ("XDMoD shows performance statistics only for the jobs your XDMoD account "
+                                      "may see, which for most people is their own jobs")
+    assert "no denominator is known" not in caplog.text
+
+
+def test_an_absent_role_is_refused_with_the_reason(demo):
+    _performance_demo(demo, gpu=False)
+    with pytest.raises(ValueError, match="this XDMoD has no gpu_use statistic"):
+        my_usage(*demo.args(clusters=["hpc"], realm="SUPREMM", statistic="gpu_use", group_by="none"))
+    assert demo.data_requests == []
+
+
+def test_jobs_realm_site_usage_still_goes_out_without_a_token(demo):
+    site_usage(*demo.site_args(realm="Jobs", statistic="total_cpu_hours", group_by="resource"))
+    assert demo.data_requests
+    assert all("Authorization" not in r.headers for r in demo.data_requests)

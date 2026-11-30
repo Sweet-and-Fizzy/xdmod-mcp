@@ -17,6 +17,7 @@ import json
 import logging
 
 from xdmod_mcp.charts import _CONTRACT, measure_kind
+from xdmod_mcp.performance import REALM as PERFORMANCE_REALM, ROLES
 
 log = logging.getLogger("xdmod_mcp.chart_input")
 
@@ -87,6 +88,8 @@ DENOMINATORS = {
         "avg_job_size_weighted_by_cpu_hours": "total_cpu_hours",
         "avg_job_size_weighted_by_gpu_hours": "total_gpu_hours",
     },
+    # Performance averages are weighted over the jobs that ran; job_count counts those jobs.
+    PERFORMANCE_REALM: {sid: "job_count" for ids in ROLES.values() for sid in ids if measure_kind(sid) != "total"},
 }
 _UNCOUNTED: set[tuple[str, str]] = set()
 
