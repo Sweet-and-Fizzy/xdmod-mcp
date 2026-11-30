@@ -616,3 +616,22 @@ def test_usage_rows_asked_for_by_role_are_read_by_the_statistic_id_they_stand_fo
                          {}, None, end=date(2026, 11, 30))
     usage = _usage(answer, "cpu_idle", "none", str, "x", key="avg_percent_cpu_idle")
     assert usage.statistic == "cpu_idle" and usage.rows[0].value == 18.8
+
+
+def test_weekly_rows_say_they_are_the_week_starting_that_monday(demo):
+    # A bare date under "by week" left the model to guess, and it labelled the weeks as ending there.
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="resource",
+                 start="2026-11-02", end="2026-11-22", period="week")
+    text = r.content[0].text
+    assert "by week (each week starts on the Monday given)" in text
+    assert "    week of 2026-11-02: " in text
+    assert "\n    2026-11-02: " not in text
+
+
+def test_monthly_rows_name_the_month_and_daily_rows_stay_dates(demo):
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="resource",
+                 start="2026-10-01", end="2026-11-22", period="month")
+    assert "    month of 2026-11: " in r.content[0].text
+    r = call_raw(demo.server(), "site_usage", realm="Jobs", statistic="job_count", group_by="resource",
+                 start="2026-11-02", end="2026-11-08", period="day")
+    assert "\n    2026-11-02: " in r.content[0].text
