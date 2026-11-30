@@ -119,3 +119,36 @@ def test_my_usage_cpu_idle_on_real_xdmod(live):
                 start="2026-11-01", end="2026-11-30", clusters=["hpc"])
     rows = re.findall(r"^  hpc: cpu_idle: ([\d.,]+)", text, re.M)
     assert len(rows) == 1 and float(rows[0].replace(",", "")) > 0, text
+
+
+def _jobs_ids(rows):
+    from xdmod_mcp.jobs import normalize_job_id
+
+    return {normalize_job_id(str(row["Local Job Id"])) for row in rows}
+
+
+def test_every_performance_summary_belongs_to_a_job_of_the_signed_in_user_on_real_xdmod(live):
+    from datetime import date
+
+    from xdmod_mcp.jobs import REQUEST_FIELDS
+    from xdmod_mcp.performance import summaries
+    from xdmod_mcp.resources import Resources, user_filters
+
+    site, client, cache = live.demo_parts()
+    first, last = date(2026, 11, 1), date(2026, 11, 30)
+    resource_id = Resources(site, client).resource_id("hpc")
+    job_rows, _ = client.raw("Jobs", first, last, user_filters("jesse", resource_id), REQUEST_FIELDS, site.max_raw_rows)
+    owned = _jobs_ids(job_rows)
+    assert owned, "jesse has jobs on hpc in the demo window"
+
+    perf_rows, capped = summaries(client, "jesse", resource_id, first, last, site.max_raw_rows)
+    assert perf_rows and not capped
+    assert _jobs_ids(perf_rows) <= owned, "a summary came back for a job that is not in jesse's own Jobs rows"
+
+    server = live.demo_server()
+    recent = call_raw(server, "my_recent_jobs", cluster="hpc", days=60)
+    assert not recent.is_error, recent.content[0].text
+    attached = [j for j in recent.structured_content["jobs"] if j["performance_state"] == "summarized"]
+    assert attached
+    from xdmod_mcp.jobs import normalize_job_id
+    assert {normalize_job_id(j["job_id"]) for j in attached} <= owned

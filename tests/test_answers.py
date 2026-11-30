@@ -23,24 +23,28 @@ def _perf(**row):
     return JobPerformance.from_row(row)
 
 
-def test_cpu_values_that_sum_to_a_hundred_are_percents():
-    p = _perf(**{"CPU User": "93", "CPU System": "4", "CPU Idle": "3", "Average GPU utilization": "50"})
+def test_cpu_values_above_one_and_a_half_are_percents():
+    p = _perf(**{"CPU User": "93", "CPU System": "4", "CPU Idle": "3"})
     assert (p.cpu_user, p.cpu_system, p.cpu_idle) == (pytest.approx(0.93), pytest.approx(0.04), pytest.approx(0.03))
-    assert p.gpu_utilization == pytest.approx(0.5)
 
 
-def test_cpu_values_that_sum_to_one_are_fractions():
-    p = _perf(**{"CPU User": "0.93", "CPU System": "0.04", "CPU Idle": "0.03", "Average GPU utilization": "0.5"})
-    assert (p.cpu_user, p.cpu_system, p.cpu_idle) == (pytest.approx(0.93), pytest.approx(0.04), pytest.approx(0.03))
-    assert p.gpu_utilization == pytest.approx(0.5)
+def test_cpu_values_of_at_most_one_and_a_half_are_fractions_even_when_they_do_not_add_up():
+    p = _perf(**{"CPU User": "0.55", "CPU System": "0.05", "CPU Idle": "0.2"})
+    assert (p.cpu_user, p.cpu_system, p.cpu_idle) == (pytest.approx(0.55), pytest.approx(0.05), pytest.approx(0.2))
 
 
-def test_cpu_values_of_an_unrecognized_scale_are_not_recorded():
-    p = _perf(**{"CPU User": "40", "CPU System": "4", "CPU Idle": "3", "Average GPU utilization": "2"})
-    assert p.cpu_user is None and p.cpu_system is None and p.cpu_idle is None
-    assert p.gpu_utilization == pytest.approx(0.02)
+def test_a_single_percent_cpu_field_reads_as_a_percent():
+    p = _perf(**{"CPU User": "40"})
+    assert p.cpu_user == pytest.approx(0.4) and p.cpu_system is None and p.cpu_idle is None
 
 
-def test_a_gpu_value_of_one_is_one_percent_on_a_percent_row_and_all_of_it_on_a_fraction_row():
-    assert _perf(**{"CPU User": "50", "CPU Idle": "50", "Average GPU utilization": "1"}).gpu_utilization == pytest.approx(0.01)
-    assert _perf(**{"CPU User": "0.5", "CPU Idle": "0.5", "Average GPU utilization": "1"}).gpu_utilization == 1.0
+def test_one_percent_value_makes_every_cpu_value_of_the_row_a_percent():
+    p = _perf(**{"CPU User": "40", "CPU System": "1", "CPU Idle": "59"})
+    assert (p.cpu_user, p.cpu_system, p.cpu_idle) == (pytest.approx(0.4), pytest.approx(0.01), pytest.approx(0.59))
+
+
+def test_gpu_use_is_always_a_percent():
+    assert _perf(**{"Average GPU utilization": "0.8"}).gpu_utilization == pytest.approx(0.008)
+    assert _perf(**{"Average GPU utilization": "0"}).gpu_utilization == 0
+    assert _perf(**{"Average GPU utilization": "75"}).gpu_utilization == pytest.approx(0.75)
+    assert _perf(**{"Average GPU utilization": ""}).gpu_utilization is None

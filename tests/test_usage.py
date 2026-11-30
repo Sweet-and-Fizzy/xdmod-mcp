@@ -550,3 +550,30 @@ def test_site_usage_of_performance_is_refused_without_a_signed_in_user(demo):
         with pytest.raises(ValueError, match="performance statistics need a signed-in user"):
             site_usage(*demo.site_args(realm="SUPREMM", statistic="cpu_idle", group_by="queue"), identity=identity)
     assert demo.data_requests == []
+
+
+BY_PERSON = "performance statistics can't be broken down by person; use my_usage for your own jobs"
+
+
+@pytest.mark.parametrize("dimension", ["person", "username", "pi"])
+def test_site_usage_of_performance_is_not_grouped_by_person(demo, dimension):
+    _performance_demo(demo)
+    with pytest.raises(ValueError, match="can't be broken down by person"):
+        site_usage(*demo.site_args(realm="SUPREMM", statistic="cpu_idle", group_by=dimension),
+                   identity=FixedIdentity("jesse"))
+    assert demo.data_requests == []
+
+
+@pytest.mark.parametrize("dimension", ["person", "username", "pi"])
+def test_site_usage_of_performance_is_not_filtered_by_person(demo, dimension):
+    _performance_demo(demo)
+    with pytest.raises(ValueError, match="can't be broken down by person"):
+        site_usage(*demo.site_args(realm="SUPREMM", statistic="cpu_idle", group_by="queue",
+                                   filters={dimension: "jesse"}), identity=FixedIdentity("jesse"))
+    assert demo.data_requests == []
+
+
+def test_site_usage_description_says_performance_is_not_broken_down_by_person():
+    from xdmod_mcp.server import SITE_USAGE
+
+    assert "aren't broken down by person" in SITE_USAGE

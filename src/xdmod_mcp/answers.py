@@ -56,31 +56,22 @@ def _bytes(value) -> int | None:
     return _int(value)
 
 
-def _cpu_scale(row: dict) -> float | None:
-    """What one unit of this row's CPU values is worth as a fraction: 1 when they are fractions, 0.01
-    when they are percents, decided by what CPU User, System and Idle (those present) add up to.
-    None when they add up to neither, so the row's CPU values are not trusted."""
-    parts = [n for key in ("CPU User", "CPU System", "CPU Idle") if (n := _non_negative(row.get(key))) is not None]
-    total = sum(parts)
-    if parts and 0.9 <= total <= 1.1:
-        return 1.0
-    if parts and 90 <= total <= 110:
-        return 0.01
-    return None
+def _cpu_scale(row: dict) -> float:
+    """What one unit of this row's CPU values is worth as a fraction: 0.01 when any present CPU value
+    (user, system, idle) is above 1.5, so the row is in percents, and 1 otherwise."""
+    present = [n for key in ("CPU User", "CPU System", "CPU Idle") if (n := _non_negative(row.get(key))) is not None]
+    return 0.01 if any(n > 1.5 for n in present) else 1.0
 
 
-def _scaled(value, scale: float | None) -> float | None:
+def _scaled(value, scale: float) -> float | None:
     n = _non_negative(value)
-    return None if n is None or scale is None else n * scale
+    return None if n is None else n * scale
 
 
-def _gpu(value, cpu_scale: float | None) -> float | None:
-    """XDMoD gives GPU use units of percent, so a value above 1 is a percent; a value of 1 or less is a
-    percent too on a row whose CPU values are percents, and otherwise a fraction."""
+def _gpu(value) -> float | None:
+    """XDMoD's GPU unit is percent, so the value is divided by 100."""
     n = _non_negative(value)
-    if n is None:
-        return None
-    return n / 100 if n > 1 or cpu_scale == 0.01 else n
+    return None if n is None else n / 100
 
 
 def _moment(value) -> datetime | None:
@@ -119,7 +110,7 @@ class JobPerformance(BaseModel):
             cpu_user_cov=_non_negative(row.get("CPU User cov")),
             peak_memory_of_node=_non_negative(row.get("Peak Memory Usage Ratio")),
             memory_used_per_core=_int(row.get("Memory Used")),
-            gpu_utilization=_gpu(row.get("Average GPU utilization"), scale),
+            gpu_utilization=_gpu(row.get("Average GPU utilization")),
         )
 
 

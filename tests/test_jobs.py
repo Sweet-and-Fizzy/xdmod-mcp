@@ -279,3 +279,30 @@ def test_summaries_say_when_the_row_cap_cut_them_short(demo_supremm):
 
     rows, capped = summaries(demo_supremm.client, "jesse", "13", date(2026, 11, 20), date(2026, 11, 30), 3)
     assert len(rows) == 3 and capped is True
+
+
+def _array_job(job_id):
+    from xdmod_mcp.answers import Job
+
+    return Job.from_row({"Local Job Id": job_id, "End Time (Timestamp)": "1800000000"})
+
+
+def _summary(job_id):
+    return {"Local Job Id": job_id, "End Time (Timestamp)": "1800000000", "CPU User": "0.5"}
+
+
+def test_an_array_task_matches_a_summary_that_spells_it_differently():
+    from xdmod_mcp.jobs import attach
+
+    for jobs_spelling, summary_spelling in (("12345_7", "12345[7]"), ("12345[7]", "12345_7")):
+        job = _array_job(jobs_spelling)
+        attach([job], [_summary(summary_spelling)])
+        assert job.performance_state == "summarized" and job.performance.cpu_user == 0.5
+
+
+def test_a_summary_with_only_the_parent_id_is_not_attached_to_an_array_task():
+    from xdmod_mcp.jobs import attach
+
+    job = _array_job("12345[7]")
+    attach([job], [_summary("12345")])
+    assert job.performance_state == "none" and job.performance is None

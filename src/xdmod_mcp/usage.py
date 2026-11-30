@@ -36,6 +36,7 @@ log = logging.getLogger("xdmod_mcp.usage")
 MAX_LISTED = 20
 MAX_USAGE_ROWS = 100
 UNITS = {"day": "Day", "week": "Week", "month": "Month"}
+PERSON_DIMENSIONS = frozenset({"person", "username", "pi"})
 PERFORMANCE_SCOPE_NOTE = (
     "XDMoD shows performance statistics only for the jobs your XDMoD account may see, "
     "which for most people is their own jobs"
@@ -301,6 +302,8 @@ def site_usage(
     is answered only when a user is signed in."""
     if realm == PERFORMANCE_REALM and not (identity and identity.username()):
         raise ValueError("performance statistics need a signed-in user")
+    if realm == PERFORMANCE_REALM and PERSON_DIMENSIONS & ({group_by} | set(filters)):
+        raise ValueError("performance statistics can't be broken down by person; use my_usage for your own jobs")
     statistic = resolve_statistic(catalog, realm, statistic)
     r, end, shortened = _validate(catalog, realm, statistic, group_by, start, end, today)
     if period == "week":

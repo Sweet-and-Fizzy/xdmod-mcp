@@ -65,7 +65,7 @@ description = "The share of the time the job's GPUs were busy, averaged over job
 description = "The share of the time the job's GPUs were busy, averaged over jobs and weighted by GPU-hours."
 
 [realms.SUPREMM.statistics.avg_percent_gpu0_nv_utilization]
-description = "How busy the job's first GPU was, averaged over jobs and weighted by GPU-hours."
+description = "How busy the job's first GPU was, averaged over jobs and weighted by GPU-hours. It reflects that GPU only, not the job's other GPUs."
 
 [realms.SUPREMM.statistics.wall_time_accuracy]
 description = "How much of the requested wall time the jobs actually used. 100% means they ran for exactly as long as requested."
