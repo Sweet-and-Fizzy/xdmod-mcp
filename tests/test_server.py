@@ -332,6 +332,42 @@ def test_my_usage_clusters_schema_allows_a_list_or_a_name_and_keeps_the_enum(dem
     assert '"array"' in text and '"string"' in text and '"hpc"' in text and '"owens"' in text
 
 
+DEMO_CALL = {"realm": "Jobs", "statistic": "total_cpu_hours", "group_by": "resource",
+             "start": "2026-11-01", "end": "2026-11-30"}
+
+
+@pytest.mark.parametrize("clusters", ["hpc", '["hpc"]', ["hpc"], '["hpc", "owens"]', None])
+def test_my_usage_published_schema_accepts_each_form_of_clusters(demo, clusters):
+    import jsonschema
+
+    schema = next(t.input_schema for t in list_tools(demo.server()) if t.name == "my_usage")
+    jsonschema.validate({**DEMO_CALL, "clusters": clusters}, schema)
+
+
+def test_my_usage_published_schema_still_limits_a_list_to_the_cluster_names(demo):
+    import jsonschema
+
+    schema = next(t.input_schema for t in list_tools(demo.server()) if t.name == "my_usage")
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({**DEMO_CALL, "clusters": ["nowhere"]}, schema)
+
+
+@pytest.mark.parametrize("clusters", ["hpc", '["hpc"]', ["hpc"]])
+def test_my_usage_with_each_form_of_clusters_asks_only_resource_13(demo, clusters):
+    r = call_raw(demo.server(), "my_usage", **DEMO_CALL, clusters=clusters)
+    assert not r.is_error, r.content[0].text
+    asked = {q.url.params["resource_filter"] for q in demo.data_requests if "username_filter" in q.url.params}
+    assert asked == {"13"}
+
+
+@pytest.mark.parametrize("clusters", ["nowhere", '["nowhere"]', '["hpc", "nowhere"]'])
+def test_my_usage_unknown_name_in_a_string_gives_the_clear_error(demo, clusters):
+    r = call_raw(demo.server(), "my_usage", **DEMO_CALL, clusters=clusters)
+    text = r.content[0].text
+    assert r.is_error and "`clusters" in text and "'nowhere'" in text and "use one of: hpc, owens" in text
+    assert "Traceback" not in text and not demo.data_requests
+
+
 def test_usage_tools_take_a_period(demo):
     for name in ("site_usage", "my_usage"):
         prop = tool_schema(demo.server(), name)["properties"]["period"]

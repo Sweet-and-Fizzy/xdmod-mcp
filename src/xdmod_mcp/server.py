@@ -179,6 +179,12 @@ def _name_list(value: Any) -> Any:
     return parsed if isinstance(parsed, list) else [value]
 
 
+def _allow_name_string(schema: dict) -> None:
+    """Publish a plain string beside the array of names. The validator turns the string into a list and
+    each name is then checked against the enum, so the schema stays loose only where the client cannot parse."""
+    schema["anyOf"].insert(1, {"type": "string", "description": "one cluster name, or a JSON list of names"})
+
+
 class StrictTool(Tool):
     """A tool that rejects unknown arguments and explains a rejected one in words the model can act on."""
 
@@ -845,10 +851,10 @@ def build_server(
         async def my_usage_answer(
             ctx: Context,
             realm: Realm, statistic: Statistic, group_by: GroupBy, start: Start, end: End,
-            clusters: Annotated[list[ClusterName] | ClusterName | None, BeforeValidator(_name_list), Field(
-                description="Optional: the clusters to report, a list of names or one name, each a name from describe_xdmod; "
-                            "defaults to all.",
-                examples=[[cluster_example]],
+            clusters: Annotated[list[ClusterName] | None, BeforeValidator(_name_list), Field(
+                description="Optional: the clusters to report, each a name from describe_xdmod; defaults to all. "
+                            "A list of names, or a string holding one cluster name or a JSON list of names.",
+                examples=[[cluster_example]], json_schema_extra=_allow_name_string,
             )] = None,
             period: Period = "total",
             response_format: Format = "concise",
