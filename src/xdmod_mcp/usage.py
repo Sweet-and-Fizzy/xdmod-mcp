@@ -36,12 +36,12 @@ log = logging.getLogger("xdmod_mcp.usage")
 MAX_LISTED = 20
 MAX_USAGE_ROWS = 100
 UNITS = {"day": "Day", "week": "Week", "month": "Month"}
-# The most periods one answer lists. About thirteen months of days, five years of weeks or twenty years
-# of months: a line of 400 points still reads, and the text stays a bounded list of rows per group.
 PERFORMANCE_SCOPE_NOTE = (
     "XDMoD shows performance statistics only for the jobs your XDMoD account may see, "
     "which for most people is their own jobs"
 )
+# The most periods one answer lists. About thirteen months of days, five years of weeks or twenty years
+# of months: a line of 400 points still reads, and the text stays a bounded list of rows per group.
 MAX_PERIODS = {"day": 400, "week": 260, "month": 240}
 
 
@@ -294,22 +294,25 @@ def _shown(payload: dict | None) -> dict | None:
 def site_usage(
     client: Client, catalog: Catalog, realm: str, statistic: str, group_by: str,
     start: date, end: date, filters: dict[str, str], site: Site, today: date, cache: DiskCache,
-    period: str = "total",
+    period: str = "total", identity: Identity | None = None,
 ) -> UsageAnswer:
     """Site-wide usage. Public (`client.public` carries no token), except for the performance
-    realm, which XDMoD only serves to an account and scopes to the jobs that account may see."""
+    realm, which XDMoD only serves to an account and scopes to the jobs that account may see; it
+    is answered only when a user is signed in."""
+    if realm == PERFORMANCE_REALM and not (identity and identity.username()):
+        raise ValueError("performance statistics need a signed-in user")
     statistic = resolve_statistic(catalog, realm, statistic)
     r, end, shortened = _validate(catalog, realm, statistic, group_by, start, end, today)
     if period == "week":
         _refuse_weeks(statistic)
     _refuse_too_many_periods(period, statistic, *_days(period, start, end, today))
-    public = client if realm == PERFORMANCE_REALM else client.public
+    source = client if realm == PERFORMANCE_REALM else client.public
     ids: dict[str, list[str]] = {}
     filter_notes: list[str] = []
     for key, text in filters.items():
         if key not in r.dimensions:
             raise _unknown("filter", key, r.dimensions, catalog)
-        values = public.dimension_values(realm, key)
+        values = source.dimension_values(realm, key)
         ids[key] = [match(values, text)]
         name = next((str(v["name"]) for v in values if str(v["id"]) == ids[key][0]), text)
         filter_notes.append(f"{r.dimensions[key]}: {name}")
@@ -317,7 +320,7 @@ def site_usage(
     unit = UNITS.get(period)
     first, last = _days(period, start, end, today)
     fetch_unit = "Month" if unit == "Month" else "Day" if unit else "Auto"
-    rows = _ranges(public, realm, statistic, group_by, first, last, ids, fetch_unit)
+    rows = _ranges(source, realm, statistic, group_by, first, last, ids, fetch_unit)
 
     notes = [shortened] if shortened else []
     if realm == PERFORMANCE_REALM:
@@ -327,20 +330,20 @@ def site_usage(
     if "resource" in ids:
         resource_ids = ids["resource"]
     elif group_by == "resource":
-        by_name = {str(v["name"]): str(v["id"]) for v in public.dimension_values(realm, "resource")}
+        by_name = {str(v["name"]): str(v["id"]) for v in source.dimension_values(realm, "resource")}
         for row in rows:
             if row.get("resource") in by_name:
                 resource_ids.append(by_name[row["resource"]])
             else:
                 notes.append(f"resource '{row.get('resource')}' is not in XDMoD's resource list, so its freshness is not shown")
     if not resource_ids:
-        resources = Resources(site, public)
+        resources = Resources(site, source)
         for cluster in site.clusters:
             try:
                 resource_ids.append(resources.resource_id(cluster))
             except UnknownCluster:
                 notes.append(f"cluster '{cluster}' was not found in XDMoD, so its freshness is not shown")
-    fresh = {rid: freshness(public, cache, rid, today) for rid in resource_ids}
+    fresh = {rid: freshness(source, cache, rid, today) for rid in resource_ids}
     if not any(day for day in fresh.values()):
         notes.append("how recent the data is could not be determined")
 
@@ -351,7 +354,7 @@ def site_usage(
         link = _chart_link(site, realm, statistic, group_by)
 
     if group_by == "resource" and not by_name and realm == "Jobs":
-        by_name = {str(v["name"]): str(v["id"]) for v in public.dimension_values(realm, "resource")}
+        by_name = {str(v["name"]): str(v["id"]) for v in source.dimension_values(realm, "resource")}
     names = {rid: name for name, rid in by_name.items()}
     probed = _probed(realm, {names.get(rid, rid): day for rid, day in fresh.items()}, today)
 
@@ -362,16 +365,16 @@ def site_usage(
     if unit is None:
         groups = aggregate_values(rows, group_by, statistic)
         kept = groups[:MAX_USAGE_ROWS]
-        bars = chart(len(groups) - len(kept), categories=kept, **_bucket_order(public, realm, group_by))
+        bars = chart(len(groups) - len(kept), categories=kept, **_bucket_order(source, realm, group_by))
         return UsageAnswer(_bucket_rows(rows, bars, group_by, statistic), fresh, link, "; ".join(notes), end, chart=bars)
 
     kept, others = _rank(aggregate_values(rows, group_by, statistic))
     series_filters = dict(ids)
     if kept and group_by != "none" and group_by not in ids:
-        wanted = _group_filter(public.dimension_values(realm, group_by), kept)
+        wanted = _group_filter(source.dimension_values(realm, group_by), kept)
         if wanted is not None:
             series_filters[group_by] = wanted
-    found = _series(public, realm, statistic, group_by, first, last, series_filters, fetch_unit) if kept else {}
+    found = _series(source, realm, statistic, group_by, first, last, series_filters, fetch_unit) if kept else {}
     kept, empty = _with_values(kept, found)
     others += empty
     series = {name: found[name] for name, _ in kept}

@@ -302,20 +302,31 @@ def _requested(nbytes: int | None) -> str:
     return _size(nbytes).replace(".0 ", " ")
 
 
-def _performance(job: Job) -> str | None:
-    """The job's measures as XDMoD gives them, or None at a site with no job performance data.
-    Peak memory is a share of the node's memory, and XDMoD gives no verdict on any measure."""
-    if job.performance_state == "not_available":
-        return None
-    p = job.performance
-    if p is None:
-        return "no performance summary (summaries can arrive later than accounting, and not every job gets one)"
+def _peak_memory(job: Job, p: answers.JobPerformance) -> str:
+    """The peak-memory phrase every view uses: a share of the node's memory, with what the job asked
+    for beside it so a job that ran out of memory does not read as barely using it."""
     if job.requested_memory is not None:
         basis = f"XDMoD measures against the node; this job asked for {_requested(job.requested_memory)}"
     else:
         basis = "XDMoD measures against the node, not the job's request"
     peak = "not recorded" if p.peak_memory_of_node is None else f"{_percent(p.peak_memory_of_node)} of the node's memory"
-    parts = [f"CPU busy {_percent(p.cpu_user)}, idle {_percent(p.cpu_idle)}", f"peak memory {peak} ({basis})"]
+    return f"peak memory {peak} ({basis})"
+
+
+UNREAD = "performance summary could not be read"
+
+
+def _performance(job: Job) -> str | None:
+    """The job's measures as XDMoD gives them, or None at a site with no job performance data.
+    Peak memory is a share of the node's memory, and XDMoD gives no verdict on any measure."""
+    if job.performance_state == "not_available":
+        return None
+    if job.performance_state == "unread":
+        return UNREAD
+    p = job.performance
+    if p is None:
+        return "no performance summary (summaries can arrive later than accounting, and not every job gets one)"
+    parts = [f"CPU busy {_percent(p.cpu_user)}, idle {_percent(p.cpu_idle)}", _peak_memory(job, p)]
     if p.gpu_utilization is not None:
         parts.append(f"GPU use {_percent(p.gpu_utilization)}")
     if p.application:
@@ -326,12 +337,17 @@ def _performance(job: Job) -> str | None:
 def _job_summary_performance(job: Job) -> str | None:
     if job.performance_state == "not_available":
         return None
+    if job.performance_state == "unread":
+        return UNREAD
     p = job.performance
     if p is None:
         return "no performance summary"
-    peak = "not recorded" if p.peak_memory_of_node is None else f"{_percent(p.peak_memory_of_node)} of the node's memory"
-    return (f"CPU {_percent(p.cpu_user)} busy, peak memory {peak}"
-            + ("" if p.gpu_utilization is None else f", GPU {_percent(p.gpu_utilization)}"))
+    cpu = "CPU use not recorded" if p.cpu_user is None else f"CPU {_percent(p.cpu_user)} busy"
+    return f"{cpu}, {_peak_memory(job, p)}" + ("" if p.gpu_utilization is None else f", GPU {_percent(p.gpu_utilization)}")
+
+
+def _cores(n: int) -> str:
+    return f"{n} core" if n == 1 else f"{n} cores"
 
 
 def _job_summary(job: Job) -> str:
@@ -342,7 +358,7 @@ def _job_summary(job: Job) -> str:
             ran += f" of {_duration(job.requested_wall_seconds)} requested"
         parts.append(ran)
     if job.cores is not None:
-        parts.append(f"{job.cores} cores" + (f" of {job.requested_cores} requested" if job.requested_cores is not None else ""))
+        parts.append(_cores(job.cores) + (f" of {job.requested_cores} requested" if job.requested_cores is not None else ""))
     if job.queue:
         parts.append(f"queue {job.queue}")
     if (perf := _job_summary_performance(job)) is not None:
@@ -441,11 +457,20 @@ def _usage_heading(answer: UsageAnswer, what: str, period: str, first: date, las
     return f"{what}{by}, {answer.start or first} to {answer.end or last}"
 
 
+def _stated(catalog: Catalog, realm: str, statistic: str, sid: str) -> str:
+    """The statistic as the answer names it. Given as a role, it is followed by the ID it resolved to and
+    XDMoD's label for it, so the unit of a bare number is visible."""
+    if sid == statistic:
+        return statistic
+    label = catalog.realms[realm].statistics.get(sid)
+    return f"{statistic} ({sid}: {label})" if label else f"{statistic} ({sid})"
+
+
 def _performance_lines(performance: answers.Performance) -> list[str]:
     if not performance.available:
         return ["Job performance data: not available at this site."]
-    present = [f"{role.replace('_', ' ')} → {sid}" for role, sid in performance.statistics.items() if sid]
-    absent = [role.replace("_", " ") for role, sid in performance.statistics.items() if not sid]
+    present = [f"{role} → {sid}" for role, sid in performance.statistics.items() if sid]
+    absent = [role for role, sid in performance.statistics.items() if not sid]
     lines = ["Job performance data: available. " + "; ".join(present) + "."]
     if absent:
         lines.append("  Not at this site: " + ", ".join(absent) + ".")
@@ -699,12 +724,12 @@ def build_server(
             catalog = load_catalog(client, cache)
             first, last = _day(start, "start"), _day(end, "end")
             answer = site_usage(client, catalog, realm, statistic, group_by, first, last, filters or {}, site, today(), cache,
-                                period=period)
+                                period=period, identity=identity)
             if catalog.note:
                 answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
-            usage = _usage(answer, statistic, group_by, resource_names(), "a filter, a shorter period or a different group-by",
-                           resolve_statistic(catalog, realm, statistic))
-            heading = _usage_heading(answer, f"{statistic} by {group_by}", period, first, last) + ", across the site:"
+            sid = resolve_statistic(catalog, realm, statistic)
+            usage = _usage(answer, statistic, group_by, resource_names(), "a filter, a shorter period or a different group-by", sid)
+            heading = _usage_heading(answer, f"{_stated(catalog, realm, statistic, sid)} by {group_by}", period, first, last) + ", across the site:"
             return _result(usage, *_usage_texts(usage, heading), response_format)
 
         return await _in_thread(ctx, work)
@@ -818,9 +843,9 @@ def build_server(
                 )
                 if catalog.note:
                     answer.note = "; ".join(filter(None, [answer.note, catalog.note]))
-                usage = _usage(answer, statistic, group_by, resource_names(), "fewer clusters, a shorter period or a different group-by",
-                               resolve_statistic(catalog, realm, statistic))
-                heading = _usage_heading(answer, f"Your {statistic} by {group_by}", period, first, last) + ":"
+                sid = resolve_statistic(catalog, realm, statistic)
+                usage = _usage(answer, statistic, group_by, resource_names(), "fewer clusters, a shorter period or a different group-by", sid)
+                heading = _usage_heading(answer, f"Your {_stated(catalog, realm, statistic, sid)} by {group_by}", period, first, last) + ":"
                 return _result(usage, *_usage_texts(usage, heading), response_format)
 
             return await _in_thread(ctx, work)

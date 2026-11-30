@@ -2,7 +2,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from xdmod_mcp.identity import NoIdentity
+from xdmod_mcp.identity import FixedIdentity, NoIdentity
 from xdmod_mcp.jobs import NoIdentityError
 from xdmod_mcp.names import Ambiguous
 from xdmod_mcp.usage import my_usage, site_usage
@@ -519,7 +519,8 @@ def test_site_usage_for_performance_uses_the_token_and_says_whose_jobs_it_covers
     from xdmod_mcp.usage import PERFORMANCE_SCOPE_NOTE
 
     _performance_demo(demo)
-    answer = site_usage(*demo.site_args(realm="SUPREMM", statistic="cpu_idle", group_by="queue"))
+    answer = site_usage(*demo.site_args(realm="SUPREMM", statistic="cpu_idle", group_by="queue"),
+                        identity=FixedIdentity("jesse"))
     requests = _sent(demo, "avg_percent_cpu_idle")
     assert requests
     assert all(r.headers.get("Authorization", "").startswith("Bearer") for r in demo.data_requests
@@ -541,3 +542,11 @@ def test_jobs_realm_site_usage_still_goes_out_without_a_token(demo):
     site_usage(*demo.site_args(realm="Jobs", statistic="total_cpu_hours", group_by="resource"))
     assert demo.data_requests
     assert all("Authorization" not in r.headers for r in demo.data_requests)
+
+
+def test_site_usage_of_performance_is_refused_without_a_signed_in_user(demo):
+    _performance_demo(demo)
+    for identity in (None, NoIdentity("off")):
+        with pytest.raises(ValueError, match="performance statistics need a signed-in user"):
+            site_usage(*demo.site_args(realm="SUPREMM", statistic="cpu_idle", group_by="queue"), identity=identity)
+    assert demo.data_requests == []

@@ -376,7 +376,7 @@ def test_describe_reports_job_performance_when_the_site_has_it(server_env):
     assert performance["statistics"]["cpu_idle"] == "avg_percent_cpu_idle"
     text = call(server, "describe_xdmod")
     assert re.search(r"^Job performance data: available", text, re.M)
-    assert "cpu idle → avg_percent_cpu_idle" in text
+    assert "cpu_idle → avg_percent_cpu_idle" in text
 
 
 def test_describe_says_when_the_site_has_no_job_performance(server_env):
@@ -417,7 +417,68 @@ def test_recent_jobs_concise_line_gives_gpu_use(demo_supremm):
 def test_the_concise_recent_jobs_line_names_the_memory(demo_supremm):
     text = call(demo_supremm.server(), "my_recent_jobs", cluster="hpc", days=7)
     line = next(l for l in text.splitlines() if l.startswith("4300019"))
-    assert "peak memory 19% of the node's memory" in line
+    assert ("peak memory 19% of the node's memory (XDMoD measures against the node; "
+            "this job asked for 256 MiB)") in line
+
+
+def test_the_concise_find_my_job_line_names_the_request_beside_the_memory(demo_supremm):
+    text = call(demo_supremm.server(), "find_my_job", cluster="hpc", job_id="4300019",
+                started_at="2026-11-28T16:08:28+00:00", wallclock_seconds=20)
+    assert ("peak memory 19% of the node's memory (XDMoD measures against the node; "
+            "this job asked for 256 MiB)") in text
+
+
+def test_without_a_request_the_memory_says_the_basis_is_the_node(demo_supremm):
+    from xdmod_mcp.answers import Job, JobPerformance
+    from xdmod_mcp.server import _job_summary
+
+    perf = JobPerformance.from_row({"Peak Memory Usage Ratio": "0.19", "CPU User": "50", "CPU Idle": "50"})
+    job = Job(job_id="1", resource=None, queue=None, exit_state=None, exit_code=None, submitted=None, started=None,
+              ended=None, cores=1, requested_cores=None, wall_seconds=None, requested_wall_seconds=None,
+              memory_used=None, requested_memory=None, wait_seconds=None, performance=perf,
+              performance_state="summarized")
+    text = _job_summary(job)
+    assert "peak memory 19% of the node's memory (XDMoD measures against the node, not the job's request)" in text
+    assert "1 core," in text and "1 cores" not in text
+
+
+def test_an_unreadable_summary_reads_as_could_not_be_read(demo_supremm):
+    demo_supremm.raw_texts["SUPREMM"] = '{"success": false, "message": "boom"}'
+    text = call(demo_supremm.server(), "my_recent_jobs", cluster="hpc", days=7)
+    assert "performance summary could not be read" in text
+    assert "XDMoD's performance summaries could not be read" in text
+    assert "no performance summary" not in text
+
+
+def test_a_job_that_ran_on_one_core_says_core(demo_supremm):
+    text = _job_text(demo_supremm, "4300019")
+    assert not re.search(r"\b1 cores\b", text)
+
+
+def test_the_concise_line_with_no_cpu_says_cpu_use_not_recorded():
+    from xdmod_mcp.answers import Job, JobPerformance
+    from xdmod_mcp.server import _job_summary
+
+    perf = JobPerformance.from_row({"Peak Memory Usage Ratio": "0.19"})
+    job = Job(job_id="1", resource=None, queue=None, exit_state=None, exit_code=None, submitted=None, started=None,
+              ended=None, cores=None, requested_cores=None, wall_seconds=None, requested_wall_seconds=None,
+              memory_used=None, requested_memory=None, wait_seconds=None, performance=perf,
+              performance_state="summarized")
+    text = _job_summary(job)
+    assert "CPU use not recorded" in text and "not recorded busy" not in text
+
+
+def test_site_usage_of_performance_needs_a_signed_in_user(demo_supremm):
+    r = call_raw(demo_supremm.server(NoIdentity("off")), "site_usage", realm="SUPREMM", statistic="cpu_idle",
+                 group_by="queue", start="2026-11-02", end="2026-11-22")
+    assert r.is_error and "performance statistics need a signed-in user" in r.content[0].text
+    assert demo_supremm.data_requests == []
+
+
+def test_a_usage_answer_for_a_role_names_the_statistic_and_its_label(demo_supremm):
+    text = call(demo_supremm.server(), "my_usage", realm="SUPREMM", statistic="cpu_idle", group_by="none",
+                start="2026-11-02", end="2026-11-22", clusters=["hpc"])
+    assert "Your cpu_idle (avg_percent_cpu_idle: Avg CPU %: Idle: weighted by core-hour) by none" in text
 
 
 def test_usage_rows_asked_for_by_role_are_read_by_the_statistic_id_they_stand_for():

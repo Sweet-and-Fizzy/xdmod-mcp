@@ -37,11 +37,10 @@ PERF_FIELDS = [
 def summaries(
     client: Client, username: str, resource_id: str, start: date, end: date, max_rows: int,
     **callbacks,
-) -> list[dict]:
-    """The signed-in user's job summaries on one resource: one request, always carrying the
-    signed-in user's username and one resource."""
-    rows, _ = client.raw(REALM, start, end, user_filters(username, resource_id), PERF_FIELDS, max_rows, **callbacks)
-    return rows
+) -> tuple[list[dict], bool]:
+    """The signed-in user's job summaries on one resource, and whether `max_rows` cut them short: one
+    request, always carrying the signed-in user's username and one resource."""
+    return client.raw(REALM, start, end, user_filters(username, resource_id), PERF_FIELDS, max_rows, **callbacks)
 
 
 def has_performance(catalog: Catalog) -> bool:

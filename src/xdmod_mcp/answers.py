@@ -56,10 +56,31 @@ def _bytes(value) -> int | None:
     return _int(value)
 
 
-def _fraction_of_percent(value) -> float | None:
-    """XDMoD gives CPU and GPU use as percentages from 0 to 100; the answer holds fractions."""
-    n = _number(value)
-    return None if n is None or n < 0 else n / 100
+def _cpu_scale(row: dict) -> float | None:
+    """What one unit of this row's CPU values is worth as a fraction: 1 when they are fractions, 0.01
+    when they are percents, decided by what CPU User, System and Idle (those present) add up to.
+    None when they add up to neither, so the row's CPU values are not trusted."""
+    parts = [n for key in ("CPU User", "CPU System", "CPU Idle") if (n := _non_negative(row.get(key))) is not None]
+    total = sum(parts)
+    if parts and 0.9 <= total <= 1.1:
+        return 1.0
+    if parts and 90 <= total <= 110:
+        return 0.01
+    return None
+
+
+def _scaled(value, scale: float | None) -> float | None:
+    n = _non_negative(value)
+    return None if n is None or scale is None else n * scale
+
+
+def _gpu(value, cpu_scale: float | None) -> float | None:
+    """XDMoD gives GPU use units of percent, so a value above 1 is a percent; a value of 1 or less is a
+    percent too on a row whose CPU values are percents, and otherwise a fraction."""
+    n = _non_negative(value)
+    if n is None:
+        return None
+    return n / 100 if n > 1 or cpu_scale == 0.01 else n
 
 
 def _moment(value) -> datetime | None:
@@ -75,7 +96,7 @@ class JobPerformance(BaseModel):
     """What XDMoD measured over one job's run. A value XDMoD left empty is null, never 0."""
 
     application: str | None = Field(description="The application XDMoD recognized, or null when it did not.")
-    cpu_user: float | None = Field(description="Share of CPU time spent busy, a fraction from 0 to 1.")
+    cpu_user: float | None = Field(description="Share of CPU time in user mode, a fraction from 0 to 1.")
     cpu_system: float | None = Field(description="Share of CPU time spent in the system, a fraction from 0 to 1.")
     cpu_idle: float | None = Field(description="Share of CPU time spent idle, a fraction from 0 to 1.")
     cpu_user_cov: float | None = Field(description="Coefficient of variation of CPU use over the run.")
@@ -89,15 +110,16 @@ class JobPerformance(BaseModel):
     def from_row(cls, row: dict) -> JobPerformance:
         """A summary from one row of XDMoD's SUPREMM raw data, where every value is a string or null."""
         app = _text(row.get("Application"))
+        scale = _cpu_scale(row)
         return cls(
             application=None if app in (None, "NA") else app,
-            cpu_user=_fraction_of_percent(row.get("CPU User")),
-            cpu_system=_fraction_of_percent(row.get("CPU System")),
-            cpu_idle=_fraction_of_percent(row.get("CPU Idle")),
+            cpu_user=_scaled(row.get("CPU User"), scale),
+            cpu_system=_scaled(row.get("CPU System"), scale),
+            cpu_idle=_scaled(row.get("CPU Idle"), scale),
             cpu_user_cov=_non_negative(row.get("CPU User cov")),
             peak_memory_of_node=_non_negative(row.get("Peak Memory Usage Ratio")),
             memory_used_per_core=_int(row.get("Memory Used")),
-            gpu_utilization=_fraction_of_percent(row.get("Average GPU utilization")),
+            gpu_utilization=_gpu(row.get("Average GPU utilization"), scale),
         )
 
 
@@ -119,10 +141,11 @@ class Job(BaseModel):
     wait_seconds: int | None = Field(description="Time in the queue in seconds.")
     performance: JobPerformance | None = Field(
         default=None, description="What XDMoD measured over the run, when it has a summary for this job.")
-    performance_state: Literal["summarized", "none", "not_available"] = Field(
+    performance_state: Literal["summarized", "none", "unread", "not_available"] = Field(
         default="not_available",
         description="summarized when performance is given; none when this site has job performance data but "
-                    "no summary for this job; not_available when the site has no job performance data.")
+                    "no summary for this job; unread when the summaries could not be read in full, so this job's "
+                    "summary is unknown; not_available when the site has no job performance data.")
 
     @classmethod
     def from_row(cls, row: dict) -> Job:

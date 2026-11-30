@@ -53,7 +53,7 @@ description = "The share of the CPU time that the job's cores sat idle, averaged
 description = "How unevenly the job's cores were used. 0% means every core did the same amount of work; higher means some cores did much less."
 
 [realms.SUPREMM.statistics.avg_max_memory_per_core]
-description = "The highest share of a node's memory the job used, averaged over its nodes. It is measured against the node, not the job's request."
+description = "The highest share of a node's memory the job used, weighted by core-hour across jobs. It is measured against the node, not the job's request."
 
 [realms.SUPREMM.statistics.avg_memory_per_core]
 description = "The memory the job used per core, averaged over jobs and weighted by core-hours."

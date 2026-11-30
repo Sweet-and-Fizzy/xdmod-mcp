@@ -16,7 +16,7 @@ from typing import Literal
 from xdmod_mcp.cache import DiskCache
 from xdmod_mcp.answers import Job, JobPerformance
 from xdmod_mcp.catalog import Catalog, freshness
-from xdmod_mcp.client import Client
+from xdmod_mcp.client import Client, XdmodError
 from xdmod_mcp.config import MAX_JOB_WINDOW_DAYS as MAX_WINDOW_DAYS, Site
 from xdmod_mcp.identity import Identity
 from xdmod_mcp.performance import has_performance, summaries
@@ -118,9 +118,10 @@ def _seconds(value) -> int | None:
         return None
 
 
-def attach(jobs: list[Job], rows: list[dict]) -> None:
+def attach(jobs: list[Job], rows: list[dict], capped: bool = False) -> None:
     """Set each job's performance from the summary row with its ID that ended at the same time.
-    Job IDs are reused, so a summary of the same ID from another run is not attached."""
+    Job IDs are reused, so a summary of the same ID from another run is not attached. When the read
+    was cut short, a job without a row is "unread": its summary may be in the rows that were left out."""
     by_id: dict[tuple[str, str | None], list[tuple[int, dict]]] = {}
     for row in rows:
         key, end = normalize_job_id(str(row.get("Local Job Id", ""))), _seconds(row.get(_END))
@@ -135,7 +136,23 @@ def attach(jobs: list[Job], rows: list[dict]) -> None:
             job.performance = JobPerformance.from_row(min(close, key=lambda c: c[0])[1])
             job.performance_state = "summarized"
         else:
-            job.performance, job.performance_state = None, "none"
+            job.performance, job.performance_state = None, "unread" if capped else "none"
+
+
+def attach_performance(
+    jobs: list[Job], client: Client, username: str, resource_id: str, start: date, end: date, site: Site,
+    **callbacks,
+) -> str:
+    """Attach each job's summary; a read that fails or is cut short leaves the jobs unread, and the
+    returned note says so. The job answer itself does not depend on the summaries."""
+    try:
+        rows, capped = summaries(client, username, resource_id, start, end, site.max_raw_rows, **callbacks)
+    except XdmodError:
+        for job in jobs:
+            job.performance, job.performance_state = None, "unread"
+        return "XDMoD's performance summaries could not be read"
+    attach(jobs, rows, capped)
+    return f"the performance read stopped at {site.max_raw_rows} rows, so some jobs' summaries may be missing" if capped else ""
 
 
 def find_job(
@@ -192,8 +209,9 @@ def find_job(
             notes.append(f"{len(matches)} jobs with that ID were found in the window; showing the one with the latest end time")
         job = Job.from_row(_selected(chosen))
         if has_performance(catalog):
-            attach([job], summaries(client, username, resource_id, start, end, site.max_raw_rows,
-                                    **_raw_callbacks(on_rows, should_stop, start, end)))
+            if note := attach_performance([job], client, username, resource_id, start, end, site,
+                                          **_raw_callbacks(on_rows, should_stop, start, end)):
+                notes.append(note)
         return JobAnswer("found", job, fresh, "; ".join(notes))
 
     if fresh is None:
@@ -235,6 +253,7 @@ def recent_jobs(
     rows = sorted((_selected(r) for r in rows), key=lambda r: _seconds(r.get(_END)) or 0, reverse=True)
     jobs = [Job.from_row(r) for r in rows]
     if jobs and has_performance(catalog):
-        attach(jobs, summaries(client, username, resource_id, start, today, site.max_raw_rows,
-                               **_raw_callbacks(on_rows, should_stop, start, today)))
+        if note := attach_performance(jobs, client, username, resource_id, start, today, site,
+                                      **_raw_callbacks(on_rows, should_stop, start, today)):
+            notes.append(note)
     return jobs, fresh, "; ".join(notes)

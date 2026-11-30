@@ -84,7 +84,7 @@ class Live:
 
     def demo_server(self, username: str = "jesse"):
         """A server for the demo data (made-up jobs of jesse on hpc), dated November 2026. Its client
-        holds a `cd` token minted for this call, so the chosen username can be queried, and revoked
+        holds a `cd` token minted for this call, used for the demo's made-up user, and revoked
         when the caller is done with `close_demo`."""
         session = self.probe.login("cd")
         self._demo_session = session

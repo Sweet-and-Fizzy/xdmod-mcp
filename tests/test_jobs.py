@@ -242,3 +242,40 @@ def test_requested_memory_unit_strings_become_bytes(demo):
     jobs, _, _ = recent_jobs(*demo.recent_args(days=7))
     by_id = {j.job_id: j.requested_memory for j in jobs}
     assert by_id["4300014"] == 1024 ** 3 and by_id["4300073"] == 500 * 1024 ** 2
+
+
+def test_the_performance_request_sends_the_field_aliases(demo_supremm):
+    from xdmod_mcp.performance import PERF_FIELDS
+
+    find_job(*demo_supremm.job_args(job_id="4300019"))
+    sent = demo_supremm.raw_requests("SUPREMM")[0].url.params["fields"].split(",")
+    assert sent == PERF_FIELDS
+    assert sent[0] == "local_job_id" and "end_time_ts" in sent and "cpu_user" in sent
+    assert "Local Job Id" not in sent
+
+
+def test_a_failed_performance_read_leaves_the_jobs_unattached_and_says_so(demo_supremm):
+    demo_supremm.raw_texts["SUPREMM"] = '{"success": false, "message": "boom"}'
+    answer = find_job(*demo_supremm.job_args(job_id="4300019"))
+    assert answer.state == "found" and answer.job.performance is None
+    assert answer.job.performance_state == "unread"
+    assert "XDMoD's performance summaries could not be read" in answer.note
+    jobs, _, note = recent_jobs(*demo_supremm.recent_args(days=7))
+    assert jobs and {j.performance_state for j in jobs} == {"unread"}
+    assert "XDMoD's performance summaries could not be read" in note
+
+
+def test_a_capped_performance_read_does_not_call_unmatched_jobs_none(demo_supremm, monkeypatch):
+    import xdmod_mcp.jobs as jobs_module
+
+    monkeypatch.setattr(jobs_module, "summaries", lambda *a, **k: ([], True))
+    answer = find_job(*demo_supremm.job_args(job_id="4300019"))
+    assert answer.job.performance_state == "unread"
+    assert "the performance read stopped at" in answer.note
+
+
+def test_summaries_say_when_the_row_cap_cut_them_short(demo_supremm):
+    from xdmod_mcp.performance import summaries
+
+    rows, capped = summaries(demo_supremm.client, "jesse", "13", date(2026, 11, 20), date(2026, 11, 30), 3)
+    assert len(rows) == 3 and capped is True
