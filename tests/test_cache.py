@@ -103,3 +103,70 @@ def test_a_failed_write_is_a_logged_warning_not_an_error(tmp_path, caplog):
         c.put("k", 1)
     assert c.get("k", timedelta(hours=1)) is None
     assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+
+
+def test_a_linked_namespace_is_neither_read_nor_written(tmp_path):
+    elsewhere = tmp_path / "elsewhere"; elsewhere.mkdir(mode=0o700)
+    (tmp_path / "root").mkdir(mode=0o700)
+    (tmp_path / "root" / "abc").symlink_to(elsewhere)
+    planted = DiskCache(elsewhere.parent, "elsewhere"); planted.put("k", "planted")
+    c = DiskCache(tmp_path / "root", "abc")
+    assert c.get("k", timedelta(hours=1)) is None
+    c.put("k2", "mine")
+    assert DiskCache(elsewhere.parent, "elsewhere").get("k2", timedelta(hours=1)) is None
+
+
+def test_a_namespace_another_account_owns_is_neither_read_nor_written(tmp_path, monkeypatch):
+    from xdmod_mcp import cache
+
+    c = DiskCache(tmp_path, "abc"); c.put("k", "planted")
+    before = sorted(p.name for p in (tmp_path / "abc").iterdir())
+    monkeypatch.setattr(cache.os, "getuid", lambda: (tmp_path / "abc").stat().st_uid + 1)
+    assert c.get("k", timedelta(hours=1)) is None
+    c.put("k2", "mine")
+    assert sorted(p.name for p in (tmp_path / "abc").iterdir()) == before
+
+
+def test_a_namespace_open_to_others_is_not_read_until_a_write_closes_it(tmp_path):
+    c = DiskCache(tmp_path, "abc"); c.put("k", 1)
+    (tmp_path / "abc").chmod(0o755)
+    assert c.get("k", timedelta(hours=1)) is None
+    c.put("k", 2)
+    assert stat.S_IMODE((tmp_path / "abc").stat().st_mode) == 0o700 and c.get("k", timedelta(hours=1)) == 2
+
+
+def test_a_linked_cache_root_is_neither_read_nor_written(tmp_path):
+    real = tmp_path / "real"
+    DiskCache(real, "abc").put("k", "planted")
+    (tmp_path / "link").symlink_to(real)
+    c = DiskCache(tmp_path / "link", "abc")
+    assert c.get("k", timedelta(hours=1)) is None
+    c.put("k2", "mine")
+    assert DiskCache(real, "abc").get("k2", timedelta(hours=1)) is None
+
+
+def test_a_cache_root_others_can_write_is_not_used(tmp_path):
+    root = tmp_path / "shared"
+    DiskCache(root, "abc").put("k", 1)
+    root.chmod(0o777)
+    try:
+        assert DiskCache(root, "abc").get("k", timedelta(hours=1)) is None
+    finally:
+        root.chmod(0o700)
+
+
+def test_an_entry_dated_in_the_future_has_expired(tmp_path):
+    import time
+    c = DiskCache(tmp_path, "abc"); c.put("k", 1)
+    entry = next((tmp_path / "abc").iterdir())
+    later = time.time() + 86400
+    os.utime(entry, (later, later))
+    assert c.get("k", timedelta(days=365)) is None
+
+
+def test_a_linked_entry_inside_the_namespace_is_not_read(tmp_path):
+    c = DiskCache(tmp_path, "abc"); c.put("k", 1)
+    entry = next((tmp_path / "abc").iterdir())
+    target = tmp_path / "planted.json"; target.write_text(json.dumps({"value": "planted"}))
+    entry.unlink(); entry.symlink_to(target)
+    assert c.get("k", timedelta(hours=1)) is None

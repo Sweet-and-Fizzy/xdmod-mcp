@@ -54,3 +54,22 @@ def test_several_case_variants_and_no_exact_match_is_ambiguous(site):
     site = replace(site, clusters={"owens": "owens"})
     with pytest.raises(UnknownCluster, match="owens.*more than one"):
         Resources(site, _client_with(["Owens", "OWENS"])).resource_id("owens")
+
+
+def test_a_per_user_filter_takes_exactly_one_username_and_one_resource():
+    import pytest
+    from xdmod_mcp.resources import user_filters
+
+    assert user_filters("alice", "3") == {"username": ["alice"], "resource": ["3"]}
+    for username, resource in (("alice,bob", "3"), ("alice", "3,4"), ("", "3")):
+        with pytest.raises(ValueError):
+            user_filters(username, resource)
+
+
+def test_a_resource_id_that_is_not_a_number_is_refused():
+    import pytest
+    from xdmod_mcp.resources import user_filters
+
+    for resource in ("", "3a", " 3"):
+        with pytest.raises(ValueError):
+            user_filters("alice", resource)

@@ -22,7 +22,7 @@ For development, `pip install -e '.[test]'` in a checkout, and add `eval` for th
 
 ## Site configuration
 
-One TOML file with a `[site]` table. `url` is the site's XDMoD address, the same host as `OOD_XDMOD_HOST` at a site that has turned on OnDemand's XDMoD widgets.
+One TOML file with a `[site]` table. `url` is the site's XDMoD address, the same host as `OOD_XDMOD_HOST` at a site that has turned on OnDemand's XDMoD widgets. It must be `https`, or `http` only to `localhost`.
 
 ```toml
 [site]
@@ -35,7 +35,7 @@ trusted_unix_user = true
 owens = "frearson"
 ```
 
-`clusters` maps the cluster name users know to the resource name in XDMoD. `cache_dir` (default `~/.cache/xdmod-mcp`), `job_window_days` (default 30, the days `find_my_job` searches when no job times are given) and `max_raw_rows` (default 50000) are optional. `xdmod_time_zone`, such as `"America/New_York"`, is the zone XDMoD's days are counted in; when it is set, charts state it.
+`clusters` maps the cluster name users know to the resource name in XDMoD. `cache_dir` (default `~/.cache/xdmod-mcp`, and always a directory of the user's own, never one accounts share), `job_window_days` (default 30, the days `find_my_job` searches when no job times are given) and `max_raw_rows` (default 50000) are optional. `xdmod_time_zone`, such as `"America/New_York"`, is the zone XDMoD's days are counted in; when it is set, charts state it.
 
 ## Commands
 
@@ -47,7 +47,7 @@ With `--expect-user NAME` it also checks whose token it is. XDMoD will not say, 
 
 ## Tools
 
-`describe_xdmod` lists what can be asked and how recent each cluster's data is. `site_usage` gives site-wide usage and works without a token. `find_my_job`, `my_recent_jobs` and `my_usage` answer for the signed-in user only.
+`describe_xdmod` lists what can be asked and how recent each cluster's data is. `site_usage` gives site-wide usage and works without a token. It is never broken down by person, user or PI. `find_my_job`, `my_recent_jobs` and `my_usage` answer for the signed-in user only.
 
 ## Usage by period, and charts
 
@@ -57,11 +57,11 @@ An answer that is worth drawing also carries `chart` in its structured content, 
 
 ## Per-user answers
 
-The per-user tools appear only when the site config has `trusted_unix_user = true` and the server finds a token. The user is the operating system account the server runs as; it never comes from tool arguments. Set `trusted_unix_user` only in a config file that only root can write, since it decides whose data an answer shows.
+The per-user tools appear only when the site config has `trusted_unix_user = true` and the server finds a token. The user is the operating system account the server runs as; it never comes from tool arguments. Set `trusted_unix_user` in a site file only root can write, such as `/etc/xdmod-mcp/site.toml`, and set it only where each user runs as their own account. What an answer can show is still decided by the user's own XDMoD token: the setting only says whose username the per-user requests carry. A user's account name must be letters, digits, `.`, `_`, `-` or `@`.
 
 A host that launches the server and holds the token in memory passes it with `serve --token-fd N`. The host opens a socketpair (Node's `stdio: ['pipe', 'pipe', 'pipe', 'pipe']` gives descriptor 3 as one), gives the child its end as descriptor `N`, writes the token and a newline, and closes or shuts down its own end. `N` must be 3 or higher, since 0 to 2 carry MCP and logs. The server reads the token before anything else, to end of file within five seconds, and closes the descriptor. It refuses to start if the descriptor is not a socket, is empty, holds more than 4 KiB, or holds anything but printable ASCII without spaces. A FIFO is refused because, on Linux, another process of the same user can reopen it through `/proc/<pid>/fd` and read the token first; a socket cannot be reopened that way. `token_file` is then ignored. The server never reads a token from its environment or its command line: other processes of the same user can read both from `/proc` for as long as it runs, even after a variable is removed.
 
-Without `--token-fd`, the token is read from `token_file`, which should sit under the user's home with mode 600. A file readable by group or others is refused. A token is sent only in the `Authorization` header, never in a URL.
+Without `--token-fd`, the token is read from `token_file`, which should sit under the user's home with mode 600. A file the user doesn't own, or one readable by group or others, is refused. A token is sent only in the `Authorization` header, never in a URL.
 
 Without a token or without `trusted_unix_user`, the server still runs and the per-user tools are left out.
 

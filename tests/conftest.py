@@ -123,6 +123,7 @@ def usage_env(tmp_path) -> UsageEnv:
 
 
 PEOPLE = [{"id": "11", "name": "Smith, A"}, {"id": "12", "name": "Smith, B"}]
+QUEUES = [{"id": "21", "name": "batch-a"}, {"id": "22", "name": "batch-b"}]
 
 
 def serve_xdmod(request: httpx.Request, descriptor: str = "get_dw_descripter.json") -> httpx.Response:
@@ -133,6 +134,8 @@ def serve_xdmod(request: httpx.Request, descriptor: str = "get_dw_descripter.jso
     if params.get("operation") == "get_dimension":
         if params.get("dimension_id") == "person":
             return httpx.Response(200, text=json.dumps({"data": PEOPLE}))
+        if params.get("dimension_id") == "queue":
+            return httpx.Response(200, text=json.dumps({"data": QUEUES}))
         if params.get("dimension_id") == "username":
             return httpx.Response(200, text=json.dumps({"data": [{"id": "5", "name": "jsmith"}]}))
         return httpx.Response(200, text=fixture("get_dimension_resource.json"))

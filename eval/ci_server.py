@@ -21,7 +21,7 @@ from pathlib import Path
 from xdmod_mcp.cache import DiskCache, namespace_for
 from xdmod_mcp.client import Client
 from xdmod_mcp.config import load_site
-from xdmod_mcp.identity import FixedIdentity, NoIdentity, read_token_fd
+from xdmod_mcp.identity import _USERNAME, FixedIdentity, NoIdentity, read_token_fd
 from xdmod_mcp.server import build_server
 
 log = logging.getLogger("xdmod_mcp.eval")
@@ -50,6 +50,9 @@ def main(argv: list[str] | None = None) -> int:
         names = [str(v.get("name")) for v in client.dimension_values("Jobs", "username")]
         if len(names) != 1:
             log.error("the token sees %d Jobs usernames; the evaluation needs a user's own token", len(names))
+            return 1
+        if not _USERNAME.fullmatch(names[0]):
+            log.error("the token's username has characters per-user answers don't accept")
             return 1
         identity = FixedIdentity(names[0])
     cache = DiskCache(site.cache_dir, namespace_for(site.url, token))

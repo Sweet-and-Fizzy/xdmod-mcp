@@ -37,6 +37,7 @@ MAX_LISTED = 20
 MAX_USAGE_ROWS = 100
 UNITS = {"day": "Day", "week": "Week", "month": "Month"}
 PERSON_DIMENSIONS = frozenset({"person", "username", "pi"})
+PERSON_LABELS = frozenset({"user", "pi", "system username", "username", "person", "principal investigator"})
 PERFORMANCE_SCOPE_NOTE = (
     "XDMoD shows performance statistics only for the jobs your XDMoD account may see, "
     "which for most people is their own jobs"
@@ -302,10 +303,13 @@ def site_usage(
     is answered only when a user is signed in."""
     if realm == PERFORMANCE_REALM and not (identity and identity.username()):
         raise ValueError("performance statistics need a signed-in user")
-    if realm == PERFORMANCE_REALM and PERSON_DIMENSIONS & ({group_by} | set(filters)):
-        raise ValueError("performance statistics can't be broken down by person; use my_usage for your own jobs")
+    if PERSON_DIMENSIONS & ({group_by} | set(filters)):
+        raise ValueError("site-wide usage can't be broken down by person; use my_usage for your own jobs")
     statistic = resolve_statistic(catalog, realm, statistic)
     r, end, shortened = _validate(catalog, realm, statistic, group_by, start, end, today)
+    # A site may name a person dimension differently; its label still says what it is.
+    if any(r.dimensions.get(d, "").strip().lower() in PERSON_LABELS for d in {group_by} | set(filters)):
+        raise ValueError("site-wide usage can't be broken down by person; use my_usage for your own jobs")
     if period == "week":
         _refuse_weeks(statistic)
     _refuse_too_many_periods(period, statistic, *_days(period, start, end, today))
