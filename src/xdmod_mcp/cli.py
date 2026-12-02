@@ -16,6 +16,7 @@ from xdmod_mcp.cache import DiskCache, namespace_for
 from xdmod_mcp.client import Client, XdmodError
 from xdmod_mcp.config import ConfigError, load_site
 from xdmod_mcp.identity import clean_token, identity_for, read_token, read_token_fd
+from xdmod_mcp import __version__
 from xdmod_mcp.server import build_server
 
 log = logging.getLogger("xdmod_mcp")
@@ -23,11 +24,12 @@ log = logging.getLogger("xdmod_mcp")
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="xdmod-mcp")
+    parser.add_argument("--version", action="version", version=f"xdmod-mcp {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="run the MCP server over stdio")
     serve.add_argument("--config", required=True, type=Path)
     serve.add_argument("--insecure", action="store_true", help="do not verify the XDMoD TLS certificate (self-signed test sites)")
-    serve.add_argument("--token-fd", metavar="N", type=_descriptor, action=_Once, help="read the token from inherited pipe N (written and closed by the host) instead of token_file")
+    serve.add_argument("--token-fd", metavar="N", type=_descriptor, action=_Once, help="read the token from inherited socket N (written and closed by the host) instead of token_file")
     check = commands.add_parser("check-token", help="read a token from standard input and test it against XDMoD")
     check.add_argument("--config", required=True, type=Path)
     check.add_argument("--expect-user", metavar="NAME", type=_nonblank, help="also check that the token's XDMoD account has this username")

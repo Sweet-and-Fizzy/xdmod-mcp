@@ -17,21 +17,23 @@ from xdmod_mcp.config import Site
 from xdmod_mcp.identity import FixedIdentity
 from xdmod_mcp.server import build_server
 
-PROBE = Path.home() / "Sites/xdmod/xdmod-planning/probes/xdmod11/client.py"
+# A helper module for the local test XDMoD that mints API tokens for its CI accounts. It is not
+# part of this package; XDMOD_PROBE names it.
+PROBE = os.environ.get("XDMOD_PROBE", "")
 CI_START, CI_END = "2016-12-30", "2017-01-01"  # the CI reference data
 
 
 def pytest_collection_modifyitems(config, items):
-    if os.environ.get("XDMOD_URL"):
+    if os.environ.get("XDMOD_URL") and PROBE:
         return
-    skip = pytest.mark.skip(reason="XDMOD_URL is not set")
+    skip = pytest.mark.skip(reason="XDMOD_URL and XDMOD_PROBE are not both set")
     for item in items:
         if "live" in item.keywords:
             item.add_marker(skip)
 
 
 def _probe():
-    spec = importlib.util.spec_from_file_location("xdmod_probe_client", PROBE)
+    spec = importlib.util.spec_from_file_location("xdmod_probe_client", Path(PROBE).expanduser())
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
