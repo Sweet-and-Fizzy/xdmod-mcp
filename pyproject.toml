@@ -10,6 +10,19 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
 dependencies = ["httpx", "mcp>=2.3,<3"]
+keywords = ["mcp", "xdmod", "hpc", "open-ondemand"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "License :: OSI Approved :: GNU Lesser General Public License v3 (LGPLv3)",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Scientific/Engineering",
+]
+
+[project.urls]
+Homepage = "https://github.com/Sweet-and-Fizzy/xdmod-mcp"
+Changelog = "https://github.com/Sweet-and-Fizzy/xdmod-mcp/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Sweet-and-Fizzy/xdmod-mcp/issues"
 
 [project.optional-dependencies]
 test = ["jsonschema", "pytest", "pyyaml", "requests"]

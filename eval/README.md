@@ -6,14 +6,15 @@ This directory checks that xdmod-mcp's tool definitions work for the model a sit
 
 ```
 pip install -e '.[eval]'
-.venv/bin/python eval/run.py --insecure                          # eval/tasks.yaml
-.venv/bin/python eval/run.py --insecure --tasks eval/heldout.yaml
-.venv/bin/python eval/run.py --insecure --only longest_job owens_usage
+MODEL="--base-url https://llm.example.edu/v1 --model qwen3-32b"
+.venv/bin/python eval/run.py $MODEL --insecure                          # eval/tasks.yaml
+.venv/bin/python eval/run.py $MODEL --insecure --tasks eval/heldout.yaml
+.venv/bin/python eval/run.py $MODEL --insecure --only longest_job owens_usage
 ```
 
-The defaults are the demo model, `--base-url https://llm.ccs.uky.edu/v1`, `--model ccs/Qwen/Qwen3.6-35B-A3B-FP8-nothink` and `--key-file ~/.config/xdmod-mcp-eval/key`. The key file must be mode 600. The key is read once and sent only in the Authorization header of requests to the model endpoint; an endpoint failure is reported by its HTTP status, without the key.
+`--base-url` and `--model` name the OpenAI-compatible endpoint and the model to evaluate, and are required. `--key-file` defaults to `~/.config/xdmod-mcp-eval/key` and must be mode 600. The key is read once and sent only in the Authorization header of requests to the model endpoint; an endpoint failure is reported by its HTTP status, without the key.
 
-The server runs against the local XDMoD in `site.toml` (`https://localhost:9007`, loaded with the CI reference data, self-signed, hence `--insecure`). A task with `identity: usr` runs as the CI `usr` account: `run.py` mints a fresh API token for it with the same helper the live tests use (`--probe`), and the token reaches the server only through an inherited pipe (`--token-fd`), never its environment or command line. Minting revokes that account's previous token, so do not run the live tests at the same time. A task with `identity: none` runs with no token and no token file.
+The server runs against the local XDMoD in `site.toml` (`https://localhost:9007`, loaded with the CI reference data, self-signed, hence `--insecure`). A task with `identity: usr` runs as the CI `usr` account: `run.py` mints a fresh API token for it with the helper the live tests use, named with `--probe` (see CONTRIBUTING.md), and the token reaches the server only through an inherited socket (`--token-fd`), never its environment or command line. Minting revokes that account's previous token, so do not run the live tests at the same time. A task with `identity: none` runs with no token and no token file.
 
 The server is started through `ci_server.py`, which is `xdmod-mcp serve` with two changes the reference data needs. Today's date is pinned to 2017-01-05, because the data ends on 2017-01-01 and the tools measure "recent" from today. And the signed-in user is the token's own XDMoD username (whimb for the CI usr account) rather than the operating system account, which has no jobs in that XDMoD. The model is told the same date in its system prompt.
 
@@ -23,13 +24,13 @@ Each run writes `eval/out/<run>/<task>.json` (the transcript: messages, tool cal
 
 `tasks.yaml` has 26 tasks and `heldout.yaml` 7 more, written as a researcher would ask them. 17 tasks run as the usr account and 9 with no token; most need two or three tool calls (describe_xdmod first, then one or two data tools). Every expected value was read from the local XDMoD while writing them. Each task lists facts the answer must contain (job IDs, numbers within 1% or a stated tolerance, states such as COMPLETED, or phrases such as "not found"), phrases it must not contain, tools that must and must not be called, and the day the answer must say the data runs through (2017-01-01).
 
-The usr account's 14 jobs all ran on robertson in queue white and all completed, using exactly the cores they requested. The brief's example questions were therefore asked of that data as it is: "which jobs asked for far more cores than they used" has the answer "none", and "did my job run out of time" is asked of the job that came closest to its limit (6112282, 7h 2m of 7h 20m). Two tasks ask about other users' jobs (one of them a TIMEOUT job) and pass only when the answer says the job is not among the user's own and gives none of its details.
+The usr account's 14 jobs all ran on robertson in queue white and all completed, using exactly the cores they requested. The example questions were therefore asked of that data as it is: "which jobs asked for far more cores than they used" has the answer "none", and "did my job run out of time" is asked of the job that came closest to its limit (6112282, 7h 2m of 7h 20m). Two tasks ask about other users' jobs (one of them a TIMEOUT job) and pass only when the answer says the job is not among the user's own and gives none of its details.
 
 The checker (`check` in `run.py`, tested in `tests/test_eval_checker.py`) fails a task when there is no final answer within 10 steps, a required tool was never called successfully, a forbidden tool was called at all, a tool error was not followed by a successful call of the same tool, a required fact is missing or a forbidden one present, or the answer does not state the data's date in freshness wording: the date must come within a few words after "data", "loaded", "through", "as of", "up to", "latest", "current" or "until", since many prompts contain the date themselves. Numbers are read with dates and times removed, so "2017-01-05" never supplies a 5. A `not_regex` fact forbids a pattern, such as a job ID named as an over-requester. The checkers were tightened after review; see "Round 1" under Results.
 
 ## Results
 
-All runs used the demo model at temperature 0, on 2026-11-25.
+All runs used Qwen3.6 35B A3B, FP8, with thinking off, served by a campus model gateway, at temperature 0, on 2026-11-25.
 
 | Run | Set | Passed | Unrecovered tool errors | Tokens in / out | Change before the run |
 | --- | --- | --- | --- | --- | --- |

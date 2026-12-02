@@ -308,3 +308,11 @@ def test_serve_keeps_httpx_request_lines_out_of_the_log(cli_env):
     finally:
         for lg, level in zip(loggers, saved):
             lg.setLevel(level)
+
+
+def test_version_prints_the_package_version(capsys):
+    from xdmod_mcp import __version__
+
+    with pytest.raises(SystemExit) as e:
+        main(["--version"])
+    assert e.value.code == 0 and capsys.readouterr().out.strip() == f"xdmod-mcp {__version__}"

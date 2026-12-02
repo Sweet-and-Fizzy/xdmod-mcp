@@ -5,7 +5,8 @@ XDMoD with the CI reference data), offers the model the server's tools and instr
 lets it call tools until it answers or reaches the step limit. Each task is then checked
 (see `check`), and its transcript is written to eval/out/<run>/<task>.json.
 
-    .venv/bin/python eval/run.py --tasks eval/tasks.yaml --insecure
+    .venv/bin/python eval/run.py --base-url https://llm.example.edu/v1 --model qwen3-32b \
+        --tasks eval/tasks.yaml --insecure
 
 The model key is read from --key-file at start and is sent only in the Authorization header of
 requests to the model endpoint. A task that runs as the CI `usr` account gets a fresh XDMoD API
@@ -31,10 +32,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-DEFAULT_BASE_URL = "https://llm.ccs.uky.edu/v1"
-DEFAULT_MODEL = "ccs/Qwen/Qwen3.6-35B-A3B-FP8-nothink"
 DEFAULT_KEY_FILE = "~/.config/xdmod-mcp-eval/key"
-DEFAULT_PROBE = "~/Sites/xdmod/xdmod-planning/probes/xdmod11/client.py"
 MAX_STEPS = 10
 TODAY = "2017-01-05"  # a few days after the CI reference data ends
 IDENTITIES = ("none", "usr")
@@ -415,6 +413,8 @@ async def main_async(args) -> int:
     secrets = [key]
     token = None
     if any(t["identity"] == "usr" for t in tasks):
+        if not args.probe:
+            raise SystemExit("tasks run as usr need --probe, the helper that mints the CI usr account's token")
         token = mint_usr_token(Path(args.probe).expanduser())
         secrets.append(token)
     run = args.run or datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + args.tasks.stem
@@ -446,12 +446,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="eval/run.py")
     parser.add_argument("--tasks", type=Path, default=HERE / "tasks.yaml")
     parser.add_argument("--only", nargs="*", help="run only these task ids")
-    parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
-    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--base-url", required=True, help="the OpenAI-compatible endpoint, such as https://llm.example.edu/v1")
+    parser.add_argument("--model", required=True, help="the model name the endpoint serves")
     parser.add_argument("--key-file", default=DEFAULT_KEY_FILE)
     parser.add_argument("--config", type=Path, default=HERE / "site.toml", help="the site file for the server")
     parser.add_argument("--insecure", action="store_true", help="the XDMoD has a self-signed certificate")
-    parser.add_argument("--probe", default=DEFAULT_PROBE, help="the helper that mints CI account tokens")
+    parser.add_argument("--probe", help="the helper that mints CI account tokens, needed by tasks run as usr")
     parser.add_argument("--run", help="name of the output directory under eval/out")
     parser.add_argument("--jobs", type=int, default=4, help="tasks run at once")
     args = parser.parse_args(argv)
