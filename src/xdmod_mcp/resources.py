@@ -40,6 +40,7 @@ class Resources:
 
 
 def user_filters(username: str, resource_id: str) -> dict[str, list[str]]:
-    """Exactly one username and one resource. XDMoD ANDs across dimensions but ORs within
-    one, so a list of resources next to a username could reach another account."""
+    """Exactly one username and one resource, by design: a per-user request names nothing else."""
+    if not username or "," in username or not resource_id.isdigit():
+        raise ValueError("a per-user request takes exactly one username and one resource")
     return {"username": [username], "resource": [resource_id]}

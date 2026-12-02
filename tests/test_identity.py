@@ -99,3 +99,30 @@ def test_the_token_reason_is_used_when_the_site_trusts_the_unix_user(site):
     assert "readable by others" in identity_for(trusting, None, "the token file x is readable by others").reason()
     assert "no XDMoD token" in identity_for(trusting, None).reason()
     assert "not enabled" in identity_for(replace(site, trusted_unix_user=False), None, "whatever").reason()
+
+
+def test_a_name_xdmod_could_read_as_more_than_one_value_gets_no_per_user_answers(monkeypatch):
+    from xdmod_mcp import identity
+
+    for name in ("alice,bob", "alice bob", "alice'", ""):
+        monkeypatch.setattr(identity.pwd, "getpwuid", lambda uid, n=name: type("P", (), {"pw_name": n})())
+        who = UnixIdentity()
+        assert who.username() is None and who.reason()
+
+
+def test_a_token_file_another_account_owns_is_refused(tmp_path, monkeypatch):
+    from xdmod_mcp import identity
+
+    p = tmp_path / "token"; p.write_text("7.secret\n"); p.chmod(0o600)
+    monkeypatch.setattr(identity.os, "getuid", lambda: p.stat().st_uid + 1)
+    token, reason = read_token(p)
+    assert token is None and "not owned by this account" in reason and "secret" not in reason
+
+
+def test_only_plain_account_names_get_per_user_answers(monkeypatch):
+    from xdmod_mcp import identity
+
+    for name, ok in (("alice", True), ("jsmith@example.edu", True), ("a.b-c_d", True), ("a" * 64, True),
+                     ("a" * 65, False), ("alice\n", False), ("ålice", False), ("al ice", False), ("a;b", False)):
+        monkeypatch.setattr(identity.pwd, "getpwuid", lambda uid, n=name: type("P", (), {"pw_name": n})())
+        assert (UnixIdentity().username() == name) is ok, name

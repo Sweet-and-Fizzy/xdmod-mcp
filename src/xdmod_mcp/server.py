@@ -45,7 +45,7 @@ from xdmod_mcp.performance import has_performance, resolve_statistic, role_stati
 from xdmod_mcp.names import Ambiguous, NoMatch
 from xdmod_mcp.resources import Resources, UnknownCluster
 from xdmod_mcp.chart_input import MAX_SERIES
-from xdmod_mcp.usage import MAX_PERIODS, MAX_USAGE_ROWS, UsageAnswer, my_usage, site_usage
+from xdmod_mcp.usage import MAX_PERIODS, MAX_USAGE_ROWS, PERSON_DIMENSIONS, UsageAnswer, my_usage, site_usage
 
 log = logging.getLogger("xdmod_mcp.server")
 
@@ -553,7 +553,9 @@ def _catalog_texts(catalog: Catalog, answer: answers.Catalog, site_name: str) ->
                     lines.append(f"    {s.id} ({s.label})" + (f": {s.description}" if s.description else ""))
             else:
                 lines.append("  Statistics: " + ", ".join(f"{s.id} ({s.label})" for s in realm.statistics))
-            lines.append("  Group-bys: " + ", ".join(f"{g.id} ({g.label})" for g in realm.group_bys))
+            lines.append("  Group-bys: " + ", ".join(
+                f"{g.id} ({g.label}" + (", my_usage only" if g.id in PERSON_DIMENSIONS else "") + ")"
+                for g in realm.group_bys))
         lines.append("")
         lines += _performance_lines(answer.performance)
         lines.append("Clusters: " + (", ".join(f"{c.name} (XDMoD resource {c.resource})" for c in answer.clusters)

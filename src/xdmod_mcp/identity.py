@@ -24,15 +24,29 @@ class Identity(Protocol):
         ...
 
 
+# A name XDMoD's filters take as exactly one value: no separator, space or quote. `@` allows
+# the fully qualified names some sites' accounts have, such as jsmith@example.edu.
+_USERNAME = re.compile(r"[A-Za-z0-9._@-]{1,64}")
+
+
 class UnixIdentity:
-    def username(self) -> str | None:
+    def _name(self) -> str | None:
         try:
             return pwd.getpwuid(os.getuid()).pw_name
         except KeyError:
-            return None  # fail closed: no name, no per-user answers
+            return None
+
+    def username(self) -> str | None:
+        name = self._name()
+        # Fail closed: no usable name, no per-user answers.
+        return name if name and _USERNAME.fullmatch(name) else None
 
     def reason(self) -> str:
-        return "" if self.username() else "this account has no passwd entry"
+        if self.username():
+            return ""
+        if self._name() is None:
+            return "this account has no passwd entry"
+        return "this account's name has characters per-user answers don't accept"
 
 
 class NoIdentity:
@@ -150,6 +164,8 @@ def read_token(path: Path | None) -> tuple[str | None, str]:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             return None, f"the token file {path} is not a regular file"
+        if st.st_uid != os.getuid():
+            return None, f"the token file {path} is not owned by this account"
         if st.st_mode & 0o007:
             return None, f"the token file {path} is readable by others"
         if st.st_mode & 0o070:

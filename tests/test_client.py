@@ -175,3 +175,11 @@ def test_a_non_string_failure_message_is_scrubbed_after_it_is_stringified():
     with pytest.raises(XdmodError) as e:
         Client("https://x", weird, transport=status(200, body_)).dimension_values("Jobs", "resource")
     assert "cdeadbeef99" not in str(e.value)
+
+
+def test_plain_http_never_goes_through_an_environment_proxy(monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example:3128")
+    monkeypatch.setenv("ALL_PROXY", "http://proxy.example:3128")
+    assert Client("http://localhost:9007", "7.s")._http._mounts == {}
+    assert Client("https://xdmod.example.edu", "7.s")._http._mounts != {}
+    assert Client("http://localhost:9007", "7.s")._http.follow_redirects is False

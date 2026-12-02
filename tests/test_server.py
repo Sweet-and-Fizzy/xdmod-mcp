@@ -76,8 +76,17 @@ def test_my_usage_defaults_to_every_cluster(server_env):
 
 def test_an_ambiguous_name_is_a_tool_error_with_candidates(server_env):
     result = call_raw(build_server(*server_env.args()), "site_usage", realm="Jobs", statistic="job_count",
-                      group_by="person", start="2017-01-01", end="2017-01-01", filters={"person": "smith"})
-    assert result.is_error and "Smith, A" in result.content[0].text and "Smith, B" in result.content[0].text
+                      group_by="resource", start="2017-01-01", end="2017-01-01", filters={"queue": "batch"})
+    assert result.is_error and "batch-a" in result.content[0].text and "batch-b" in result.content[0].text
+
+
+def test_site_usage_is_never_broken_down_by_person_in_any_realm(server_env):
+    for args in ({"group_by": "person"}, {"group_by": "resource", "filters": {"pi": "smith"}},
+                 {"group_by": "username"}):
+        result = call_raw(build_server(*server_env.args()), "site_usage", realm="Jobs", statistic="job_count",
+                          start="2017-01-01", end="2017-01-01", **args)
+        assert result.is_error and "can't be broken down by person" in result.content[0].text
+    assert not [r for r in server_env.seen if r.url.params.get("dataset_type") == "aggregate"]
 
 
 def test_a_bad_date_is_a_tool_error(server_env):

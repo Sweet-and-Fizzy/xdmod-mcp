@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ipaddress
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 class ConfigError(Exception):
@@ -49,6 +51,22 @@ def _typed(table: dict, key: str, kind: type, label: str):
     return value
 
 
+def _check_url(url: str) -> str:
+    """An https address, or http only to this host, so a token never crosses a network in clear."""
+    parts = urlsplit(url)
+    if parts.scheme == "https" and parts.hostname:
+        return url
+    if parts.scheme == "http" and parts.hostname:
+        host = parts.hostname
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = host == "localhost"
+        if loopback:
+            return url
+    raise ConfigError("'url' must be an https address, or http only to localhost")
+
+
 def load_site(path: Path) -> Site:
     try:
         with open(path, "rb") as f:
@@ -70,7 +88,7 @@ def load_site(path: Path) -> Site:
             raise ConfigError(f"missing required key '{key}' in [site]")
 
     kwargs: dict = {
-        "url": _typed(table, "url", str, "a string").rstrip("/"),
+        "url": _check_url(_typed(table, "url", str, "a string").rstrip("/")),
         "name": _typed(table, "name", str, "a string"),
     }
     if "token_file" in table:

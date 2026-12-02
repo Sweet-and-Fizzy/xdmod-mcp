@@ -58,3 +58,23 @@ def test_xdmod_time_zone_is_optional_and_a_string(tmp_path):
     path.write_text('[site]\nurl = "https://x"\nname = "X"\nxdmod_time_zone = 5\n')
     with pytest.raises(ConfigError, match="xdmod_time_zone"):
         load_site(path)
+
+
+@pytest.mark.parametrize("url", ["http://xdmod.example.edu", "ftp://xdmod.example.edu", "xdmod.example.edu", "https://"])
+def test_a_url_that_could_send_the_token_in_clear_is_refused(tmp_path, url):
+    p = tmp_path / "s.toml"; p.write_text(f'[site]\nurl="{url}"\nname="X"\n')
+    with pytest.raises(ConfigError, match="https"):
+        load_site(p)
+
+
+@pytest.mark.parametrize("url", ["http://localhost:9007", "http://127.0.0.1", "http://[::1]:8080", "https://xdmod.example.edu"])
+def test_https_or_http_to_this_host_is_accepted(tmp_path, url):
+    p = tmp_path / "s.toml"; p.write_text(f'[site]\nurl="{url}"\nname="X"\n')
+    assert load_site(p).url == url
+
+
+@pytest.mark.parametrize("url", ["http://localhost.evil.example", "http://localhost@evil.example", "http://0.0.0.0", "http://10.0.0.5"])
+def test_http_that_only_looks_local_is_refused(tmp_path, url):
+    p = tmp_path / "s.toml"; p.write_text(f'[site]\nurl="{url}"\nname="X"\n')
+    with pytest.raises(ConfigError, match="https"):
+        load_site(p)

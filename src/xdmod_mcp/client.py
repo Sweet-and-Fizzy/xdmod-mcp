@@ -74,8 +74,11 @@ class Client:
         self._verify = verify
         self._public: Client | None = None
         self._public_lock = threading.Lock()
+        # A proxy from the environment is used only for https: plain http goes no further than
+        # this host, so a token must not be handed to a proxy in clear. Redirects are never followed.
         self._http = httpx.Client(
-            base_url=self._base_url, transport=transport, timeout=httpx.Timeout(timeout, connect=10), verify=verify
+            base_url=self._base_url, transport=transport, timeout=httpx.Timeout(timeout, connect=10), verify=verify,
+            trust_env=self._base_url.startswith("https://"), follow_redirects=False,
         )
 
     @property
