@@ -89,7 +89,12 @@ jobs:
           RELEASE: ${{ runner.temp }}/release
         run: |
           # A tag that already exists may stay only if it is this commit.
-          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha 2>/dev/null || true)
+          # gh api prints an error's JSON body to stdout, so a missing tag is
+          # told by its exit status, not by empty output.
+          tagged=""
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha 2>/dev/null); then
+            tagged=$out
+          fi
           if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
             echo "v$VERSION already exists at $tagged, not $GITHUB_SHA; release a new version instead"
             exit 1
