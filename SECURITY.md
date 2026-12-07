@@ -16,7 +16,7 @@ Every per-user request to XDMoD names exactly one username and one resource. `si
 
 The server needs the user's own XDMoD API token for the per-user tools. It reads the token once, either from an inherited socket with `serve --token-fd N` or from `token_file`, which must be a regular file the user owns and only the user can read. It never reads a token from its environment or command line, where other processes of the same user could read it, and it sends the token only in the `Authorization` header, never in a URL. `xdmod-mcp check-token` never prints the token.
 
-A host that holds the token in memory, as ood-agent does, should pass it with `--token-fd` over a socket. The server refuses a FIFO, an empty descriptor, or anything over 4 KiB.
+A host that holds the token in memory, as ood-agent does, should pass it with `--token-fd` over a socket, to `serve` and to `check-token` alike. Both refuse a FIFO, an empty descriptor, or anything over 4 KiB.
 
 ## The cache
 
