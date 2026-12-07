@@ -6,6 +6,10 @@ All notable changes to xdmod-mcp are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `check-token --token-fd N` reads the token from an inherited socket, as `serve --token-fd N` does, so a host can check a token the same way it passes it to the server. ood-agent's `connect.check` does this with `pass_as: fd`, its default.
+
 ## [0.1.0] - 2026-12-02
 
 The first public release, built against Open XDMoD 11.0.4. It needs Python 3.11 or newer and is licensed under the LGPL-3.0.

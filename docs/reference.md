@@ -81,12 +81,12 @@ XDMoD's list of statistics, realms and groupings needs a token. With no token, t
 
 ## Passing a token on a socket
 
-A host that launches the server and holds the token in memory passes it with `serve --token-fd N`:
+A host that launches the server and holds the token in memory passes it with `serve --token-fd N`, and can pass it to `check-token --token-fd N` the same way:
 
 1. The host opens a socket pair, not a pipe. In Node, `stdio: ['pipe', 'pipe', 'pipe', 'pipe']` gives descriptor 3 as one. In Python, `socket.socketpair()` gives one, with the child's end passed through `subprocess.Popen(..., pass_fds=[fd])`.
 2. It gives the child its end as descriptor `N`, which must be 3 or higher, since 0 to 2 carry MCP and logs.
 3. It writes the token and a newline, and closes its end or shuts it down for writing.
 
-The server reads the token before anything else, to end of file within five seconds, and closes the descriptor. It refuses to start if the descriptor isn't a socket, is empty, holds more than 4 KiB, or holds anything but printable ASCII without spaces. A FIFO is refused because, on Linux, another process of the same user can reopen it through `/proc/<pid>/fd` and read the token first, and a socket can't be reopened that way. `token_file` is then ignored.
+The server reads the token before anything else, to end of file within five seconds, and closes the descriptor. It refuses to start, or `check-token` exits 1 with the reason, if the descriptor isn't a socket, is empty, holds more than 4 KiB, or holds anything but printable ASCII without spaces. A FIFO is refused because, on Linux, another process of the same user can reopen it through `/proc/<pid>/fd` and read the token first, and a socket can't be reopened that way. `token_file` is then ignored, and `check-token` does not read standard input.
 
 The server never reads a token from its environment or command line, because other processes of the same user can read both from `/proc` for as long as it runs, even after a variable is removed.

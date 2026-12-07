@@ -30,8 +30,9 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--config", required=True, type=Path)
     serve.add_argument("--insecure", action="store_true", help="do not verify the XDMoD TLS certificate (self-signed test sites)")
     serve.add_argument("--token-fd", metavar="N", type=_descriptor, action=_Once, help="read the token from inherited socket N (written and closed by the host) instead of token_file")
-    check = commands.add_parser("check-token", help="read a token from standard input and test it against XDMoD")
+    check = commands.add_parser("check-token", help="read a token from standard input, or --token-fd, and test it against XDMoD")
     check.add_argument("--config", required=True, type=Path)
+    check.add_argument("--token-fd", metavar="N", type=_descriptor, action=_Once, help="read the token from inherited socket N (written and closed by the host) instead of standard input")
     check.add_argument("--expect-user", metavar="NAME", type=_nonblank, help="also check that the token's XDMoD account has this username")
     check.add_argument("--insecure", action="store_true", help="do not verify the XDMoD TLS certificate (self-signed test sites)")
     return parser
@@ -89,16 +90,24 @@ def _serve(config: Path, insecure: bool, token_fd: int | None = None) -> int:
     return 0
 
 
-def _check_token(config: Path, stdin: str | None, insecure: bool, expect_user: str | None = None) -> int:
+def _check_token(config: Path, stdin: str | None, insecure: bool, expect_user: str | None = None, token_fd: int | None = None) -> int:
+    if token_fd is not None:
+        # Read before the config, as serve does, so a bad config cannot leave the token unread
+        # in the host's socket.
+        token, reason = read_token_fd(token_fd)
+        if token is None:
+            print(reason)
+            return 1
     site = load_site(config)
-    raw = (sys.stdin.buffer.read() if stdin is None else stdin.encode("utf-8")).strip()
-    if not raw:
-        print("no token was given on standard input")
-        return 1
-    token = clean_token(raw)
-    if token is None:
-        print("what was given on standard input is not a valid token")
-        return 1
+    if token_fd is None:
+        raw = (sys.stdin.buffer.read() if stdin is None else stdin.encode("utf-8")).strip()
+        if not raw:
+            print("no token was given on standard input")
+            return 1
+        token = clean_token(raw)
+        if token is None:
+            print("what was given on standard input is not a valid token")
+            return 1
     if insecure:
         print("TLS certificate verification is off (--insecure)", file=sys.stderr)
     day = date.today() - timedelta(days=1)
@@ -130,7 +139,7 @@ def main(argv: list[str] | None = None, stdin: str | None = None) -> int:
     try:
         if args.command == "serve":
             return _serve(args.config, args.insecure, args.token_fd)
-        return _check_token(args.config, stdin, args.insecure, args.expect_user)
+        return _check_token(args.config, stdin, args.insecure, args.expect_user, args.token_fd)
     except ConfigError as e:
         print(f"xdmod-mcp: {e}", file=sys.stderr if args.command == "serve" else sys.stdout)
         return 1

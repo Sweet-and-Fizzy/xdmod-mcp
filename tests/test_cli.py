@@ -208,10 +208,11 @@ def test_a_4096_byte_token_with_its_newline_is_accepted():
     assert token is not None and len(token) == 4096
 
 
+@pytest.mark.parametrize("command", ["serve", "check-token"])
 @pytest.mark.parametrize("value", ["42.deadbeefcafef00d", "-1", "2", "1099511627776"])
-def test_a_bad_token_fd_argument_is_refused_without_echoing_it(cli_env, capsys, value):
+def test_a_bad_token_fd_argument_is_refused_without_echoing_it(cli_env, capsys, command, value):
     with pytest.raises(SystemExit) as e:
-        main(["serve", "--config", cli_env.config, "--token-fd", value])
+        main([command, "--config", cli_env.config, "--token-fd", value])
     err = capsys.readouterr().err
     assert e.value.code == 2 and "--token-fd" in err and "deadbeef" not in err
 
@@ -316,3 +317,61 @@ def test_version_prints_the_package_version(capsys):
     with pytest.raises(SystemExit) as e:
         main(["--version"])
     assert e.value.code == 0 and capsys.readouterr().out.strip() == f"xdmod-mcp {__version__}"
+
+
+
+def _recording_client(cli_env) -> list:
+    seen = []
+    real = cli.Client
+    cli_env._monkeypatch.setattr(cli, "Client", lambda url, token, **k: seen.append(token) or real(url, token, **k))
+    return seen
+
+
+@pytest.mark.parametrize("user,code,text", [("jsmith", 0, "ok"), ("someoneelse", 3, "do not include someoneelse")])
+def test_check_token_reads_the_token_from_a_socket_as_ood_agent_passes_it(cli_env, capsys, user, code, text):
+    seen = _recording_client(cli_env)
+    r, _ = _pipe_with(b"7.secret\n")
+    args = ["check-token", "--config", cli_env.config, "--expect-user", user, "--token-fd", str(r)]
+    assert main(args, stdin="7.fromstdin\n") == code
+    out = capsys.readouterr()
+    assert seen == ["7.secret"] and _is_closed(r)
+    assert text in out.out.splitlines()[-1] and "secret" not in out.out + out.err
+
+
+@pytest.mark.parametrize("data", [b"42.dead\xc3\xa9x\n", b"42.a b\n"])
+def test_check_token_refuses_a_malformed_token_on_the_socket_without_sending_it(cli_env, capsys, data):
+    seen = _recording_client(cli_env)
+    r, _ = _pipe_with(data)
+    assert main(["check-token", "--config", cli_env.config, "--token-fd", str(r)]) == 1
+    assert "not a valid token" in capsys.readouterr().out.splitlines()[-1] and seen == []
+
+
+def test_check_token_with_an_empty_socket_says_why_on_its_last_line(cli_env, capsys):
+    r, _ = _pipe_with(b"  \n")
+    assert main(["check-token", "--config", cli_env.config, "--token-fd", str(r)]) == 1
+    assert "no token was written" in capsys.readouterr().out.splitlines()[-1] and _is_closed(r)
+
+
+def test_check_token_refuses_a_token_fd_that_is_not_a_socket(cli_env, capsys, tmp_path):
+    f = tmp_path / "t"; f.write_text("7.secret\n")
+    fd = os.open(f, os.O_RDONLY)
+    assert main(["check-token", "--config", cli_env.config, "--token-fd", str(fd)]) == 1
+    out = capsys.readouterr().out
+    assert "not a socket" in out.splitlines()[-1] and "secret" not in out and _is_closed(fd)
+
+
+def test_check_token_prints_an_xdmod_error_without_the_token_from_the_socket(cli_env, capsys):
+    real = Client
+    rejected = httpx.MockTransport(lambda r: httpx.Response(401, json={"message": "bad 7.secret"}))
+    cli_env._monkeypatch.setattr(cli, "Client", lambda url, token, **k: real(url, token, transport=rejected))
+    r, _ = _pipe_with(b"7.secret\n")
+    assert main(["check-token", "--config", cli_env.config, "--token-fd", str(r)]) == 1
+    out = capsys.readouterr()
+    assert "revoked" in out.out and "secret" not in out.out + out.err
+
+
+def test_check_token_reads_the_socket_even_when_the_config_is_bad(tmp_path, capsys):
+    r, _ = _pipe_with(b"7.secret\n")
+    assert main(["check-token", "--config", str(tmp_path / "missing.toml"), "--token-fd", str(r)]) == 1
+    out = capsys.readouterr()
+    assert "cannot read" in out.out and "secret" not in out.out + out.err and _is_closed(r)
