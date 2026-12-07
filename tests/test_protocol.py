@@ -1,6 +1,7 @@
 import mcp
 import pytest
 
+from xdmod_mcp import __version__
 from xdmod_mcp.client import Client
 from xdmod_mcp.identity import FixedIdentity
 from xdmod_mcp.server import build_server
@@ -27,7 +28,7 @@ async def test_both_eras_list_the_tools_in_a_fixed_order(server_env, mode):
 @pytest.mark.parametrize("mode", ["legacy", "auto"])
 async def test_server_reports_version_and_instructions(server_env, mode):
     async with mcp.Client(build_server(*server_env.args()), mode=mode) as c:
-        assert c.server_info.version == "0.1.0"
+        assert c.server_info.version == __version__
         assert "describe_xdmod" in (c.instructions or "")
 
 
