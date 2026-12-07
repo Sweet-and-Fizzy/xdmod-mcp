@@ -6,6 +6,8 @@ All notable changes to xdmod-mcp are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - `check-token --token-fd N` reads the token from an inherited socket, as `serve --token-fd N` does, so a host can check a token the same way it passes it to the server. ood-agent's `connect.check` does this with `pass_as: fd`, its default.
@@ -31,5 +33,6 @@ The first public release, built against Open XDMoD 11.0.4. It needs Python 3.11 
 - Tool annotations that mark every tool read-only and closed-world, so a host can run them without asking.
 - An evaluation over an OpenAI-compatible endpoint, with research questions whose answers are checked, a held-out set, and results, in `eval/`.
 
-[Unreleased]: https://github.com/Sweet-and-Fizzy/xdmod-mcp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Sweet-and-Fizzy/xdmod-mcp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Sweet-and-Fizzy/xdmod-mcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Sweet-and-Fizzy/xdmod-mcp/releases/tag/v0.1.0
