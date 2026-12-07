@@ -115,6 +115,7 @@ Both take `--insecure`, which turns off certificate checks for a test XDMoD with
 | xdmod-mcp | Open XDMoD |
 | --- | --- |
 | 0.1.0 | 11.0.4 |
+| 0.2.0 | 11.0.4 |
 
 ## Contributing
 
